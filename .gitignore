@@ -83,6 +83,7 @@ Thumbs.db
 
 # Legacy generated folders
 .grunt/
+.mimocode/
 .lock-wscript
 
 # Local generated trading fixtures/artifacts

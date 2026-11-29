@@ -3,6 +3,7 @@ import {
   ArrowUpFromLine,
   ArrowUpDown,
   BadgeRussianRuble,
+  Banknote,
   Check,
   ChevronDown,
   ChevronUp,
@@ -30,7 +31,7 @@ import { useMfaEnrollment, usePrivy } from '@privy-io/react-auth'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { useEventListener } from './shared/hooks.js'
 import qrcode from 'qrcode-generator'
-import { formatUnits as formatExactUnits } from 'viem'
+import { createWalletClient, custom, formatUnits as formatExactUnits } from 'viem'
 import { BuildVersionGuard } from './components/BuildVersionGuard.jsx'
 import { AddressRiskBadge } from './components/AddressRiskBadge.jsx'
 import { CoinIcon } from './components/CoinIcon.jsx'
@@ -41,6 +42,8 @@ import { ThemeSettings } from './components/ThemeSettings.jsx'
 import { getWalletNetworks, normalizeWalletPreferences } from './lib/walletPreferences.js'
 import { useTariWallet } from './tari/useTariWallet.js'
 import { FiatP2P } from './components/FiatP2P.jsx'
+import { PeerP2P } from './components/PeerP2P.jsx'
+import { PEER_BASE_CHAIN_ID, PEER_USDC_ADDRESS } from './lib/peerP2p.js'
 import { fetchJson, updateLanguage } from './lib/api.js'
 import { api, externalUrls } from './lib/urls.js'
 import {
@@ -768,7 +771,8 @@ export function App ({ user, logout, wallets = [], authMeta = {}, preferences = 
   const [telegramInfo] = useState(authMeta.telegram?.user ? { user: authMeta.telegram.user } : null)
   const [showSmallBalances, setShowSmallBalances] = useState(false)
   const [activeTab, setActiveTab] = useState('wallet')
-  const p2pEnabled = locale === 'ru'
+  const p2pEnabled = true
+  const peerP2pMode = locale !== 'ru'
   const mfaEnabled = (currentPrivyUser || user)?.mfaMethods?.length > 0
   const [networkPickerOpen, setNetworkPickerOpen] = useState(false)
   const [logoClickCount, setLogoClickCount] = useState(0)
@@ -2768,6 +2772,59 @@ export function App ({ user, logout, wallets = [], authMeta = {}, preferences = 
 
   sendWalletTransactionRef.current = sendWalletTransaction
 
+  const sendPeerTransaction = useCallback(async (txRequest, options = {}) => {
+    const chainId = normalizeChainId(options.chainId || PEER_BASE_CHAIN_ID)
+    const chain = chainMap.get(chainId)
+    if (!chain) throw new Error('Unsupported network')
+    if (!ethereumWallet?.address || typeof ethereumWallet.getEthereumProvider !== 'function') {
+      throw new Error('Embedded Wallet Not Available')
+    }
+    if (selectedChainId !== chainId) await switchChain(chain)
+    return sendWalletTransactionRef.current({
+      from: ethereumWallet.address,
+      to: txRequest.to,
+      value: txRequest.value ?? '0x0',
+      data: txRequest.data
+    }, { chainId, gasMode: 'auto' })
+  }, [ethereumWallet, selectedChainId, switchChain])
+
+  const waitForPeerReceipt = useCallback(async (txHash) => {
+    if (!ethereumWallet?.address || typeof ethereumWallet.getEthereumProvider !== 'function') {
+      throw new Error('Embedded Wallet Not Available')
+    }
+    const provider = await ethereumWallet.getEthereumProvider()
+    const readProvider = createReadRpcProvider(provider, PEER_BASE_CHAIN_ID, { fallbackOnAnyError: true })
+    return waitForTransactionReceipt(readProvider, txHash)
+  }, [ethereumWallet])
+
+  const readPeerUsdcBalance = useCallback(async () => {
+    if (!ethereumWallet?.address || typeof ethereumWallet.getEthereumProvider !== 'function') return null
+    const provider = await ethereumWallet.getEthereumProvider()
+    const result = await readTokenBalance(provider, { address: PEER_USDC_ADDRESS, decimals: 6 }, ethereumWallet.address)
+    return BigInt(result?.rawBalance || 0)
+  }, [ethereumWallet])
+
+  const signPeerMessage = useCallback(async (text) => {
+    if (!ethereumWallet?.address || typeof ethereumWallet.getEthereumProvider !== 'function') {
+      throw new Error('Embedded Wallet Not Available')
+    }
+    const provider = await ethereumWallet.getEthereumProvider()
+    const hex = `0x${Array.from(new TextEncoder().encode(text)).map((byte) => byte.toString(16).padStart(2, '0')).join('')}`
+    return provider.request({ method: 'personal_sign', params: [hex, ethereumWallet.address] })
+  }, [ethereumWallet])
+
+  const createPeerSigner = useCallback(async () => {
+    if (!ethereumWallet?.address || typeof ethereumWallet.getEthereumProvider !== 'function') {
+      throw new Error('Embedded Wallet Not Available')
+    }
+    const provider = await ethereumWallet.getEthereumProvider()
+    return createWalletClient({
+      account: ethereumWallet.address,
+      chain: chainMap.get(PEER_BASE_CHAIN_ID),
+      transport: custom(provider)
+    })
+  }, [ethereumWallet])
+
   const sendFiatP2pPayment = useCallback(async (order, callbacks = {}) => {
     const chainId = normalizeChainId(order?.chainId)
     const chain = chainMap.get(chainId)
@@ -4029,7 +4086,7 @@ export function App ({ user, logout, wallets = [], authMeta = {}, preferences = 
             </section>
           )}
 
-          {p2pEnabled && activeTab === 'p2p' && (
+          {p2pEnabled && activeTab === 'p2p' && !peerP2pMode && (
             <FiatP2P
               preferences={preferences}
               walletAddress={ethereumWallet?.address || ''}
@@ -4037,6 +4094,18 @@ export function App ({ user, logout, wallets = [], authMeta = {}, preferences = 
               checkInvoiceBalance={checkFiatP2pInvoiceBalance}
               sendPayment={sendFiatP2pPayment}
               finalizeInvoice={finalizeFiatP2pInvoice}
+            />
+          )}
+
+          {p2pEnabled && activeTab === 'p2p' && peerP2pMode && (
+            <PeerP2P
+              preferences={preferences}
+              walletAddress={ethereumWallet?.address || ''}
+              sendTransaction={sendPeerTransaction}
+              waitForReceipt={waitForPeerReceipt}
+              readUsdcBalance={readPeerUsdcBalance}
+              signMessage={signPeerMessage}
+              createSigner={createPeerSigner}
             />
           )}
 
@@ -4724,7 +4793,7 @@ export function App ({ user, logout, wallets = [], authMeta = {}, preferences = 
             {p2pEnabled && walletFamily !== 'tari'
               ? (
                 <button className={activeTab === 'p2p' ? 'primary-nav-item active' : 'primary-nav-item'} type='button' onClick={() => { setWalletFamily('evm'); setActiveTab('p2p') }}>
-                  <BadgeRussianRuble size={21} strokeWidth={2.2} />
+                  {peerP2pMode ? <Banknote size={21} strokeWidth={2.2} /> : <BadgeRussianRuble size={21} strokeWidth={2.2} />}
                   <span><T id='nav.p2p'>P2P</T></span>
                 </button>
                 )

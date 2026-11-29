@@ -13,7 +13,7 @@ fi
 
 if [[ ! -f "$DIST_DIR/SHA256SUMS" ]]; then
   echo "Missing manifest: $DIST_DIR/SHA256SUMS" >&2
-  echo "Run npm run integrity:manifest first." >&2
+  echo "Run pnpm integrity:manifest first." >&2
   exit 1
 fi
 

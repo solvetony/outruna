@@ -14,27 +14,20 @@
     "test:visual:update": "VISUAL_COMPARE=1 playwright test --update-snapshots"
   },
   "dependencies": {
-    "@chironbuilder/tari-l1-wasm": "5.6.0-pre.7",
+    "@chironbuilder/tari-l1-wasm": "6.0.1-pre.2",
     "@noble/hashes": "2.4.0",
     "@preact/preset-vite": "^2.10.2",
     "@privy-io/react-auth": "^3.35.1",
     "@rabby-wallet/rabby-sign": "^0.4.1",
+    "@zkp2p/sdk": "^0.17.0",
     "decimal.js": "^10.6.0",
     "lucide-preact": "^0.468.0",
     "preact": "^10.25.3",
     "preact-i18n": "^2.4.0-preactx",
     "qrcode-generator": "^2.0.4",
-    "vite": "^6.0.7",
+    "viem": "^2.56.0",
+    "vite": "^6.4.4",
     "vite-plugin-wasm": "3.6.0"
-  },
-  "overrides": {
-    "axios": "1.18.0",
-    "postcss": "8.5.28",
-    "@wagmi/connectors": {
-      "@walletconnect/utils": "2.21.9"
-    },
-    "uuid": "^11.1.1",
-    "ws": "^8.21.0"
   },
   "devDependencies": {
     "@playwright/test": "1.63.0",

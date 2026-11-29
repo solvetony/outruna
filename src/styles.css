@@ -6334,3 +6334,26 @@ button:disabled {
   }:root[data-theme='dark'] .primary-nav-item.active {
     background: var(--accent-soft);
   }
+
+.peer-pay-icon,
+.peer-currency-icon {
+  border-radius: 5px;
+  flex: none;
+  object-fit: cover;
+}
+
+.peer-auth-link {
+  white-space: nowrap;
+}
+
+.fiat-p2p-safety {
+  flex-wrap: wrap;
+}
+
+a.peer-auth-link {
+  color: var(--accent);
+}
+
+a.peer-auth-link {
+  cursor: pointer;
+}

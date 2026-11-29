@@ -2,7 +2,7 @@
 
 Tari is a separate wallet family. The six numeric EVM network IDs and Privy provider remain unchanged. `src/tari/` owns the WASM, recovery, storage, scanner and transaction boundary. `src/components/TariWallet.jsx` uses Outruna's existing sheets, navigation styles, QR generator, icons and localization. English Tari messages inherit into all seven supported language dictionaries pending translation review.
 
-Signing and watch-only scanning share the upstream `@chironbuilder/tari-l1-wasm` npm package, pinned to `5.6.0-pre.7` with registry integrity recorded in `package-lock.json`. Existing seed backups, private view keys and local wallet records remain compatible; no wallet reset or re-import is required.
+Signing and watch-only scanning share the upstream `@chironbuilder/tari-l1-wasm` npm package, pinned to `6.0.1-pre.2` with registry integrity recorded in `pnpm-lock.yaml`. Existing seed backups, private view keys and local wallet records remain compatible; no wallet reset or re-import is required.
 
 ## Recovery and local security
 
@@ -75,9 +75,9 @@ Backup verification in Tari wallet settings is entirely local and reuses the har
 ## Verification
 
 ```sh
-npm test
-npm run build
-npm run verify
+pnpm test
+pnpm build
+pnpm verify
 ```
 
 Node 24 supports the package's WebAssembly module import; older compatible Node versions may require `NODE_OPTIONS=--experimental-wasm-modules` for tests. The repository must have its normal release signing key configured for the signed build. Do not commit private keys or generated release files.
@@ -89,7 +89,7 @@ Physical Telegram/Android and iOS WebView checks, actual downloaded-file retenti
 ## Sources
 
 - [Tari query service](https://github.com/tari-project/tari/blob/development/base_layer/core/src/base_node/rpc/query_service.rs), protocol behavior only.
-- [Tari WASM 5.6.0-pre.7](https://www.npmjs.com/package/@chironbuilder/tari-l1-wasm/v/5.6.0-pre.7), upstream BSD-3-Clause package for signing and watch-only recovery.
+- [Tari WASM 6.0.1-pre.2](https://www.npmjs.com/package/@chironbuilder/tari-l1-wasm/v/6.0.1-pre.2), upstream BSD-3-Clause package for signing and watch-only recovery.
 - [noble-hashes](https://github.com/paulmillr/noble-hashes), browser-compatible scrypt.
 - [Nginx proxy_pass documentation](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass), URI replacement semantics.
 - [Privy CSP requirements](https://docs.privy.io/security/implementation-guide/content-security-policy), authentication frames and RPC connections.

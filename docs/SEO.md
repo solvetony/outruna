@@ -8,4 +8,4 @@ Stable metadata is emitted in `index.html`. The Vite build replaces the `__OUTRU
 
 Production hosting should serve HTML and these public text files with revalidation or short caching. Hashed JavaScript and CSS assets may use immutable caching. The frontend has no service worker that can pin stale metadata.
 
-The signed production build remains the source of truth for deployment verification. Run `npm run verify` in `outruna/` after building.
+The signed production build remains the source of truth for deployment verification. Run `pnpm verify` in `outruna/` after building.
