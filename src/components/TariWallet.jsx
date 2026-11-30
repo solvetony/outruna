@@ -311,7 +311,7 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
         ? <L2Send state={state} onClose={close} errorText={errorText} onSuccess={() => showFeedback(t('tari.sent'), 2000)} />
         : <Send state={state} onClose={close} errorText={errorText} onSuccess={() => showFeedback(t('tari.sent'), 2000)} />)}
       {sheet === 'history' && <>{!(isL2 ? l2.activity || [] : state.history).length && <p>{t('tari.emptyHistory')}</p>}{(isL2 ? [...(l2.activity || [])] : [...state.history]).reverse().map((tx) => <article className='tari-history' key={tx.id}>
-        <Row label={t(`tari.${tx.direction}`)}>{formatMicro(tx.amountMicro)} {t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</Row><Row label={t(`tari.${tx.status}`)}>{new Date(tx.createdAt).toLocaleString()}</Row>
+        <Row label={t(`tari.${tx.direction}`)}>{formatMicro(tx.amountMicro)} {t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</Row><Row label={t(`tari.${tx.status}`)}>{tx.createdAt == null ? t('tari.unavailable') : new Date(tx.createdAt).toLocaleString()}</Row>
         {tx.recipient && <p className='tari-address'>{tx.recipient}</p>}{tx.feeMicro != null && <Row label={t('tari.fee')}>{formatMicro(tx.feeMicro)} {t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</Row>}{tx.minedHeight != null && <Row label={t('tari.height')}>{tx.minedHeight}</Row>}
       </article>)}</>}
     </Sheet>}

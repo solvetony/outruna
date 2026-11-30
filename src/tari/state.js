@@ -37,6 +37,7 @@ export class TariWallet {
     this.l2Account = null
     this.l2Error = null
     this.l2Activity = readL2Activity(userId)
+    this.l2Preview = []
     this.l2Burns = readBurns(userId)
     this.lifecycle = 'active'
     this.activeOperations = new Set()
@@ -63,7 +64,7 @@ export class TariWallet {
       syncing: this.syncing, syncError: this.syncError, error: this.error, known: this.known, displayKnown, displayTotalMicro: displayKnown && this.syncing ? this.previousTotalMicro : totalMicro, tipHeight: this.tipHeight,
       l2: { address: ootle?.address || '', publicKeyHex: ootle?.publicKeyHex || '', componentAddress: ootle?.componentAddress || '', unlocked: !!this.l2Account, error: this.l2Error,
         totalMicro: ootle?.cachedTotalMicro ?? null, privateMicro: ootle?.cachedPrivateMicro ?? null, cachedAt: ootle?.cachedAt ?? null, divisibility: ootle?.cachedDivisibility ?? 6,
-        activity: this.l2Activity, burns: this.l2Burns },
+        activity: [...this.l2Activity, ...this.l2Preview], burns: this.l2Burns },
       availableMicro, totalMicro, pendingMicro, lockedMicro: totalMined - availableMicro })
   }
 
@@ -220,8 +221,15 @@ export class TariWallet {
               try { await this.persist() } catch { /* display cache only */ }
             }
           }
-          const deposits = await fetchL2Deposits(this.l2Account, this.data.ootle?.componentAddress, this.life.signal)
-          if (!this.life.signal.aborted) this.l2Activity = mergeL2Activity(this.userId, deposits)
+          const account = this.l2Account
+          if (!account) return
+          const deposits = await fetchL2Deposits(account, this.data.ootle?.componentAddress, this.life.signal, entries => {
+            if (this.life.signal.aborted || this.l2Account !== account) return
+            const known = new Set(this.l2Activity.map(entry => entry.key))
+            this.l2Preview = entries.filter(entry => !known.has(entry.key))
+            if (entries.length) this.emit()
+          })
+          if (!this.life.signal.aborted && this.l2Account === account) this.l2Activity = mergeL2Activity(this.userId, deposits)
         }
       } catch (e) {
         if (!this.life.signal.aborted) this.l2Error = e.message
@@ -310,6 +318,7 @@ export class TariWallet {
     this.spendWallet?.free()
     this.spendWallet = null
     this.l2Account = null
+    this.l2Preview = []
     this.emit()
   }
 

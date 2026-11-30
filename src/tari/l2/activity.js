@@ -2,6 +2,7 @@ import { ACTIVITY_CACHE_PREFIX, TARI_RESOURCE_ADDRESS } from './constants.js'
 import { externalUrls } from '../../lib/urls.js'
 import { loadOotle } from './loader.js'
 import { decodeSubstate, decodeVaultEvent } from './codec.js'
+import { loadReceiptCache, previewReceiptActivity } from './receipt-cache.js'
 
 const LIMIT = 50
 const EVENT_PAGE = 100
@@ -40,61 +41,77 @@ export function mergeL2Activity (userId, entries) {
 // `std.vault.deposit`/`withdraw` events. The events say nothing about who sent the value, and a
 // transaction whose fee this same vault paid is the account's own — left out (the local send
 // history already covers those). Only the native TARI resource is reported.
-export async function fetchL2Deposits (account, componentAddress, signal) {
+export async function fetchL2Deposits (account, componentAddress, signal, onPreview) {
   const { ootle } = await loadOotle()
   const provider = await account.getProvider()
   const vaultIds = await ootle.getVaultIdsForAccount(provider, componentAddress)
-  return depositsForVaults(ootle, provider, vaultIds, signal)
+  return depositsForVaults(ootle, provider, vaultIds, signal, onPreview)
 }
 
-export async function depositsForVaults (ootle, provider, vaultIds, signal) {
+export async function depositsForVaults (ootle, provider, vaultIds, signal, onPreview) {
   if (!vaultIds.length) return []
   const { substates } = await provider.fetchSubstates(vaultIds)
   const base = externalUrls.tariOotleIndexer
   const out = []
-  for (const vaultId of vaultIds) {
+  const tariVaults = vaultIds.filter(vaultId => {
     const value = decodeSubstate(ootle, substates[vaultId]?.value)
     const container = value?.Vault ? Object.values(value.Vault.resource_container)[0] : undefined
-    if ((container?.address ?? null) !== TARI_RESOURCE_ADDRESS) continue
-    const order = []
-    const net = new Map()
-    const feePaid = new Set()
-    for (let page = 0; page < EVENT_PAGES; page++) {
-      const query = new URLSearchParams({ substate_id: vaultId, limit: String(EVENT_PAGE), offset: String(page * EVENT_PAGE) })
-      const response = await fetch(`${base}/transactions/events?${query}`, { signal })
-      if (!response.ok) throw new Error('tari.l2IndexerError')
-      const { events: raw } = await response.json()
-      const list = Array.isArray(raw) ? raw : []
-      const events = list.map(([txId, ev]) => [txId, decodeVaultEvent(ootle, ev)])
-      for (const [txId, ev] of events) {
-        if (ev.topic === 'std.vault.pay_fee') feePaid.add(txId)
-        const sign = ev.topic === 'std.vault.deposit' ? 1n : ev.topic === 'std.vault.withdraw' ? -1n : 0n
-        if (sign === 0n) continue
-        if (!net.has(txId)) order.push(txId)
-        let amount = 0n
-        try {
-          amount = BigInt(String(ev.payload.amount ?? 0))
-        } catch { /* non-integer payload counts as nothing */ }
-        net.set(txId, (net.get(txId) ?? 0n) + sign * amount)
-      }
-      if (list.length < EVENT_PAGE) break
-    }
-    for (const txId of order) {
-      const amount = net.get(txId)
-      if (amount > 0n && !feePaid.has(txId)) {
-        out.push({ key: `pub:${txId}:${vaultId}`, txId, vaultId, direction: 'in', status: 'confirmed', amountMicro: amount.toString() })
-      }
-    }
+    return container?.address === TARI_RESOURCE_ADDRESS
+  })
+  const done = new AbortController()
+  const cacheUrl = import.meta.env?.VITE_OOTLE_CACHE_URL
+  const cacheKey = import.meta.env?.VITE_OOTLE_CACHE_PUBLIC_KEY
+  if (onPreview && tariVaults.length && cacheUrl && cacheKey) {
+    const cacheSignal = signal ? AbortSignal.any([signal, done.signal]) : done.signal
+    loadReceiptCache(cacheUrl, cacheKey, cacheSignal).then(batch => {
+      if (!cacheSignal.aborted) onPreview(previewReceiptActivity(ootle, batch, tariVaults))
+    }).catch(() => {})
   }
-  const undated = out.filter((e) => !e.createdAt)
-  if (undated.length) {
-    const times = await recentTransactionTimes(base, new Set(undated.map((e) => e.txId)), signal)
-    for (const entry of undated) {
-      const at = times.get(entry.txId)
-      if (at != null) entry.createdAt = at
+  try {
+    for (const vaultId of tariVaults) {
+      const order = []
+      const net = new Map()
+      const feePaid = new Set()
+      for (let page = 0; page < EVENT_PAGES; page++) {
+        const query = new URLSearchParams({ substate_id: vaultId, limit: String(EVENT_PAGE), offset: String(page * EVENT_PAGE) })
+        const response = await fetch(`${base}/transactions/events?${query}`, { signal })
+        if (!response.ok) throw new Error('tari.l2IndexerError')
+        const { events: raw } = await response.json()
+        const list = Array.isArray(raw) ? raw : []
+        const events = list.map(([txId, ev]) => [txId, decodeVaultEvent(ootle, ev)])
+        for (const [txId, ev] of events) {
+          if (ev.topic === 'std.vault.pay_fee') feePaid.add(txId)
+          const sign = ev.topic === 'std.vault.deposit' ? 1n : ev.topic === 'std.vault.withdraw' ? -1n : 0n
+          if (sign === 0n) continue
+          if (!net.has(txId)) order.push(txId)
+          let amount = 0n
+          try {
+            amount = BigInt(String(ev.payload.amount ?? 0))
+          } catch { /* non-integer payload counts as nothing */ }
+          net.set(txId, (net.get(txId) ?? 0n) + sign * amount)
+        }
+        if (list.length < EVENT_PAGE) break
+      }
+      for (const txId of order) {
+        const amount = net.get(txId)
+        if (amount > 0n && !feePaid.has(txId)) {
+          out.push({ key: `pub:${txId}:${vaultId}`, txId, vaultId, direction: 'in', status: 'confirmed', amountMicro: amount.toString() })
+        }
+      }
     }
+    const undated = out.filter((e) => !e.createdAt)
+    if (undated.length) {
+      const times = await recentTransactionTimes(base, new Set(undated.map((e) => e.txId)), signal)
+      for (const entry of undated) {
+        const at = times.get(entry.txId)
+        if (at != null) entry.createdAt = at
+      }
+    }
+    return out
+  } finally {
+    done.abort()
+    onPreview?.([])
   }
-  return out
 }
 
 async function recentTransactionTimes (base, wanted, signal) {
