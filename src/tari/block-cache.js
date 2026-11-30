@@ -1,5 +1,7 @@
 import { BYTE_FIELD_LIMIT } from './limits.js'
 
+export const CACHE_GATEWAY_URL = 'https://ipfs.4everland.io/ipfs/'
+
 const HASH = /^[a-f0-9]{64}$/
 const CID = /^(?:Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{20,100})$/
 const hex = bytes => Array.from(new Uint8Array(bytes), b => b.toString(16).padStart(2, '0')).join('')
@@ -71,7 +73,7 @@ export async function decodeBatch (bytes, range) {
 }
 
 export async function fetchCacheBytes (url, limit, signal) {
-    const timeout = AbortSignal.timeout(3500)
+  const timeout = AbortSignal.timeout(6000)
     const response = await fetch(url, { credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
     if (!response.ok) throw new Error('Cache unavailable')
     return read(response.body, limit)
@@ -95,7 +97,7 @@ export function cacheClient (rpc, url, key) {
       const current = await manifest
       const range = current?.expiresAt > Date.now() && current.ranges.find(r => r.from <= from && r.to >= to)
       if (range) {
-        const bytes = await fetchCacheBytes('https://4everland.io/ipfs/' + range.cid, 4 * 1024 * 1024, signal)
+        const bytes = await fetchCacheBytes(CACHE_GATEWAY_URL + range.cid, 4 * 1024 * 1024, signal)
         const blocks = await decodeBatch(bytes, range)
         const anchor = await rpc.header(to, signal)
         if (anchor.hash !== blocks[to - range.from].hash) throw new Error('Cache fork')

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { externalUrls } from '../src/lib/urls.js'
 import { OOTLE_CACHE_URL } from '../src/tari/faucet.js'
+import { CACHE_GATEWAY_URL } from '../src/tari/block-cache.js'
 
 export function securityHeaders (html, development = false, cacheUrl) {
   const hashes = [...html.matchAll(/\bintegrity="(sha384-[^"]+)"/g)].map((m) => `'${m[1]}'`)
@@ -9,7 +10,7 @@ export function securityHeaders (html, development = false, cacheUrl) {
   }
   const connections = [...new Set([
     externalUrls.appOrigin, externalUrls.tariRpc, externalUrls.tariOotleIndexer, externalUrls.rabbyApi, new URL(externalUrls.coinGeckoApi).origin, 'https://challenges.cloudflare.com',
-    'https://4everland.io', new URL(OOTLE_CACHE_URL).origin,
+    'https://4everland.io', new URL(CACHE_GATEWAY_URL).origin, new URL(OOTLE_CACHE_URL).origin,
     ...(cacheUrl ? [new URL(cacheUrl).origin] : []),
     new URL(externalUrls.coinGeckoCorsProxy).origin, ...Object.values(externalUrls.rpc).flat().map((url) => new URL(url).origin),
     'https://auth.privy.io', 'https://*.rpc.privy.systems', 'https://explorer-api.walletconnect.com',

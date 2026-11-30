@@ -1,4 +1,4 @@
-import { decodeCachePayload, fetchCacheBytes, verifyCacheEnvelope } from '../block-cache.js'
+import { CACHE_GATEWAY_URL, decodeCachePayload, fetchCacheBytes, verifyCacheEnvelope } from '../block-cache.js'
 
 export async function loadReceiptCache (url, key, signal) {
   const endpoint = new URL(url)
@@ -12,7 +12,7 @@ export async function loadReceiptCache (url, key, signal) {
     !/^(?:Qm[1-9A-HJ-NP-Za-km-z]{44}|b[a-z2-7]{20,100})$/.test(m.cid)) throw new Error('Invalid Ootle cache manifest')
   const revisionKey = 'ootle-cache-revision:' + key
   if (m.revision < Number(localStorage.getItem(revisionKey) || 0)) throw new Error('Ootle cache rollback')
-  const bytes = await fetchCacheBytes('https://4everland.io/ipfs/' + m.cid, 4 * 1024 * 1024, signal)
+  const bytes = await fetchCacheBytes(CACHE_GATEWAY_URL + m.cid, 4 * 1024 * 1024, signal)
   const batch = await decodeCachePayload(bytes, m.sha256)
   if (batch.epoch !== m.epoch || !Array.isArray(batch.receipts) || batch.receipts.length !== m.receiptCount) throw new Error('Incomplete Ootle cache')
   const seen = new Set()
