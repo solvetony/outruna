@@ -502,7 +502,10 @@ function L2Bridge ({ state, onClose, errorText }) {
           <div className='swap-amount-card wallet-amount-card'><input maxLength={INPUT_LIMITS.amount} inputMode='decimal' value={amount} onInput={(e) => setAmount(e.currentTarget.value)} placeholder='0.00' />
             <button type='button' className='wallet-button wallet-button--compact wallet-button--ghost swap-max-button' disabled={busy || !state.known} onClick={() => action(async () => setAmount(formatMicro(await state.manager.current.max())))}>{t('common.max')}</button></div>
         </label>
-        <Row label={t('tari.available')}>{state.known ? `${formatMicro(state.availableMicro)} ${t('tari.symbol')}` : t('tari.unknown')}</Row>
+        <Row label={t('tari.available')}>{state.displayAvailableMicro != null ? `${formatMicro(state.displayAvailableMicro)} ${t('tari.symbol')}` : t('tari.unknown')}</Row>
+        {state.syncing
+          ? <p role='status'>{t('tari.syncing')}</p>
+          : <button type='button' className='wallet-button wallet-button--secondary' disabled={busy || state.busy} onClick={() => state.manager.current?.refresh()}>{t(state.syncError ? 'tari.retry' : 'common.refresh')}</button>}
         <Row label={t('tari.fee')}>{fee == null ? t('tari.unavailable') : `${formatMicro(fee)} ${t('tari.symbol')}`}</Row>
         <button className='wallet-button wallet-button--primary' disabled={busy || !state.known || state.syncing || state.availableMicro <= 0n}>{t('tari.review')}</button></form>}
     {error && <p role='alert' className='swap-error'>{error}</p>}

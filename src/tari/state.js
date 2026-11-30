@@ -30,6 +30,7 @@ export class TariWallet {
     this.syncing = false
     this.known = false
     this.previousTotalMicro = null
+    this.previousAvailableMicro = null
     this.busy = false
     this.error = null
     this.syncError = null
@@ -51,6 +52,7 @@ export class TariWallet {
     if (this.life.signal.aborted) return
     const available = this.wallet ? spendable(this.data.utxos, null, this.tipHeight) : []
     const availableMicro = available.reduce((n, u) => n + BigInt(u.valueMicro), 0n)
+    if (this.known) this.previousAvailableMicro = availableMicro
     const mined = this.data.utxos.filter((u) => !u.spentHeight && !u.reserved)
     const totalMined = mined.reduce((n, u) => n + BigInt(u.valueMicro), 0n)
     const pendingMicro = this.data.history.filter((tx) => tx.direction === 'out' && tx.status === 'pending' && !this.data.utxos.some((u) => u.commitmentHex === tx.changeCommitmentHex))
@@ -65,7 +67,7 @@ export class TariWallet {
       l2: { address: ootle?.address || '', publicKeyHex: ootle?.publicKeyHex || '', componentAddress: ootle?.componentAddress || '', unlocked: !!this.l2Account, error: this.l2Error,
         totalMicro: ootle?.cachedTotalMicro ?? null, privateMicro: ootle?.cachedPrivateMicro ?? null, cachedAt: ootle?.cachedAt ?? null, divisibility: ootle?.cachedDivisibility ?? 6,
         activity: [...this.l2Activity, ...this.l2Preview], burns: this.l2Burns },
-      availableMicro, totalMicro, pendingMicro, lockedMicro: totalMined - availableMicro })
+      availableMicro, displayAvailableMicro: this.syncing ? this.previousAvailableMicro : this.known ? availableMicro : null, totalMicro, pendingMicro, lockedMicro: totalMined - availableMicro })
   }
 
   check () { this.life.signal.throwIfAborted() }
@@ -497,7 +499,7 @@ export class TariWallet {
       this.needsPassword = false
       this.persisted = !this.storageUnavailable
       this.known = false
-      if (!same) this.previousTotalMicro = null
+      if (!same) this.previousTotalMicro = this.previousAvailableMicro = null
       } finally { this.committing = false }
     })
   }
@@ -521,6 +523,7 @@ export class TariWallet {
       this.revision = null
       this.known = false
       this.previousTotalMicro = null
+      this.previousAvailableMicro = null
     })
   }
 
