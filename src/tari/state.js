@@ -57,7 +57,7 @@ export class TariWallet {
     const totalMined = mined.reduce((n, u) => n + BigInt(u.valueMicro), 0n)
     const pendingMicro = this.data.history.filter((tx) => tx.direction === 'out' && tx.status === 'pending' && !this.data.utxos.some((u) => u.commitmentHex === tx.changeCommitmentHex))
       .reduce((n, tx) => n + BigInt(tx.changeValueMicro || 0), 0n)
-    const totalMicro = totalMined + pendingMicro
+    const totalMicro = totalMined
     if (this.known || (!this.syncing && this.wallet && this.data.lastSafeScannedHeight != null && this.previousTotalMicro == null)) this.previousTotalMicro = totalMicro
     const displayKnown = this.known || (this.syncing && this.previousTotalMicro != null)
     const ootle = this.data.ootle || null
@@ -297,6 +297,25 @@ export class TariWallet {
           this.emit()
         } })
       if (this.data.headers[tip.height] !== tip.hash) throw new Error('tari.syncRequired')
+      const byCommitment = new Map(this.data.utxos.map(output => [output.commitmentHex, output]))
+      let reconciled = false
+      const historyAtTip = this.data.history.map(tx => {
+        if (tx.direction !== 'out' || tx.status !== 'pending') return tx
+        const inputs = tx.inputCommitments || []
+        const spentHeight = byCommitment.get(inputs[0])?.spentHeight
+        const changeHeight = byCommitment.get(tx.changeCommitmentHex)?.minedHeight
+        const minedHeight = changeHeight ?? (spentHeight != null && inputs.every(key => byCommitment.get(key)?.spentHeight === spentHeight) ? spentHeight : null)
+        if (minedHeight == null || minedHeight > tip.height) return tx
+        reconciled = true
+        return { ...tx, status: 'confirmed', minedHeight }
+      })
+      if (reconciled) {
+        const next = { ...this.data, history: historyAtTip }
+        await this.persist(next)
+        signal.throwIfAborted()
+        this.data = next
+        this.reserve()
+      }
       this.known = true
     } catch (e) { if (!signal.aborted) this.syncError = e.message } finally {
       pool.dispose()

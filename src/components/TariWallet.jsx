@@ -547,9 +547,10 @@ function Send ({ state, onClose, onSuccess, errorText }) {
         <div className='swap-amount-card wallet-amount-card'><input maxLength={INPUT_LIMITS.amount} inputMode='decimal' value={amount} onInput={(e) => setAmount(e.currentTarget.value)} placeholder='0.00' />
           <button type='button' className='wallet-button wallet-button--compact wallet-button--ghost swap-max-button' disabled={busy || !state.known} onClick={() => action(async () => setAmount(formatMicro(await state.manager.current.max())))}>{t('common.max')}</button></div>
       </label>
-      <Row label={t('tari.available')}>{state.known ? formatMicro(state.availableMicro) : t('tari.unknown')} {t('tari.symbol')}</Row>
-      <Row label={t('tari.fee')}>{fee == null ? t('tari.unavailable') : formatMicro(fee)} {t('tari.symbol')}</Row>
-      <Row label={t('tari.locked')}>{formatMicro(state.lockedMicro)} {t('tari.symbol')}</Row><Row label={t('tari.pendingBalance')}>{formatMicro(state.pendingMicro)} {t('tari.symbol')}</Row>
+      <Row label={t('tari.available')}>{state.displayAvailableMicro == null ? t('tari.unknown') : `${formatMicro(state.displayAvailableMicro)} ${t('tari.symbol')}`}</Row>
+      <Row label={t('tari.fee')}>{!state.known || fee == null ? t('tari.unavailable') : `${formatMicro(fee)} ${t('tari.symbol')}`}</Row>
+      {state.known && <><Row label={t('tari.locked')}>{formatMicro(state.lockedMicro)} {t('tari.symbol')}</Row><Row label={t('tari.pendingBalance')}>{formatMicro(state.pendingMicro)} {t('tari.symbol')}</Row></>}
+      {state.syncing && <p role='status'>{t('tari.syncing')}</p>}
       <button className='wallet-button wallet-button--primary' disabled={busy || !state.known || state.syncing || state.availableMicro <= 0n}>{t('tari.review')}</button></form>}
     {error && <p role='alert' className='swap-error'>{error}</p>}</>
 }

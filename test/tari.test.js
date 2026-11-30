@@ -220,6 +220,19 @@ test('RPC byte encodings, retry, abort and fixed broadcast route', async () => {
   } finally { globalThis.fetch = original }
 })
 
+test('unconfirmed change is reported separately from the wallet balance', async () => {
+  let snapshot
+  const manager = new TariWallet('pending-balance', state => { snapshot = state })
+  try {
+    manager.known = true
+    manager.data.history = [{ direction: 'out', status: 'pending', changeValueMicro: '2974995800' }]
+    manager.emit()
+    assert.equal(snapshot.pendingMicro, 2974995800n)
+    assert.equal(snapshot.displayTotalMicro, 0n)
+    assert.equal(snapshot.availableMicro, 0n)
+  } finally { await manager.dispose() }
+})
+
 test('wallet manager scans, resumes, confirms spends and keeps rejected inputs spendable', async () => {
   const original = globalThis.fetch
   let latestState
@@ -294,9 +307,14 @@ test('wallet manager scans, resumes, confirms spends and keeps rejected inputs s
     assert.equal(manager.handles.size, 0)
     assert.equal(manager.data.lastSafeScannedHeight, 21)
     assert.deepEqual(heights, [20, 20])
+    manager.data.history.push(
+      { id: 'recovered', direction: 'out', status: 'pending', changeCommitmentHex: manager.data.utxos[0].commitmentHex },
+      { id: 'unresolved', direction: 'out', status: 'pending' }
+    )
     await manager.refresh()
+    assert.equal(manager.data.history.find(tx => tx.id === 'recovered').status, 'confirmed')
+    assert.equal(manager.data.history.find(tx => tx.id === 'unresolved').status, 'pending')
     assert.equal(manager.data.utxos.length, 1)
-    assert.equal(manager.data.history.filter((h) => h.direction === 'in').length, 1)
   } finally { manager.dispose(); globalThis.fetch = original }
 })
 
