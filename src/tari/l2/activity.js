@@ -3,7 +3,7 @@ import { externalUrls } from '../../lib/urls.js'
 import { loadOotle } from './loader.js'
 import { decodeSubstate, decodeVaultEvent } from './codec.js'
 import { loadReceiptCache, previewReceiptActivity } from './receipt-cache.js'
-import { OOTLE_CACHE_PUBLIC_KEY } from '../faucet.js'
+import { OOTLE_CACHE_PUBLIC_KEY, OOTLE_CACHE_URL } from '../faucet.js'
 
 const LIMIT = 50
 const EVENT_PAGE = 100
@@ -60,10 +60,9 @@ export async function depositsForVaults (ootle, provider, vaultIds, signal, onPr
     return container?.address === TARI_RESOURCE_ADDRESS
   })
   const done = new AbortController()
-  const cacheUrl = import.meta.env?.VITE_OOTLE_CACHE_URL
-  if (onPreview && tariVaults.length && cacheUrl) {
+  if (onPreview && tariVaults.length) {
     const cacheSignal = signal ? AbortSignal.any([signal, done.signal]) : done.signal
-    loadReceiptCache(cacheUrl, OOTLE_CACHE_PUBLIC_KEY, cacheSignal).then(batch => {
+    loadReceiptCache(OOTLE_CACHE_URL, OOTLE_CACHE_PUBLIC_KEY, cacheSignal).then(batch => {
       if (!cacheSignal.aborted) onPreview(previewReceiptActivity(ootle, batch, tariVaults))
     }).catch(() => {})
   }

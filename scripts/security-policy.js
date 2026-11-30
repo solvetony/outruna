@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto'
 import { externalUrls } from '../src/lib/urls.js'
+import { OOTLE_CACHE_URL } from '../src/tari/faucet.js'
 
-export function securityHeaders (html, development = false, cacheUrl, ootleCacheUrl) {
+export function securityHeaders (html, development = false, cacheUrl) {
   const hashes = [...html.matchAll(/\bintegrity="(sha384-[^"]+)"/g)].map((m) => `'${m[1]}'`)
   for (const [, content] of html.matchAll(/<script type="application\/ld\+json">([\s\S]*?)<\/script>/g)) {
     hashes.push(`'sha384-${createHash('sha384').update(content).digest('base64')}'`)
   }
   const connections = [...new Set([
     externalUrls.appOrigin, externalUrls.tariRpc, externalUrls.tariOotleIndexer, externalUrls.rabbyApi, new URL(externalUrls.coinGeckoApi).origin, 'https://challenges.cloudflare.com',
-    ...([cacheUrl, ootleCacheUrl].some(Boolean) ? ['https://4everland.io'] : []),
-    ...[cacheUrl, ootleCacheUrl].filter(Boolean).map(url => new URL(url).origin),
+    'https://4everland.io', new URL(OOTLE_CACHE_URL).origin,
+    ...(cacheUrl ? [new URL(cacheUrl).origin] : []),
     new URL(externalUrls.coinGeckoCorsProxy).origin, ...Object.values(externalUrls.rpc).flat().map((url) => new URL(url).origin),
     'https://auth.privy.io', 'https://*.rpc.privy.systems', 'https://explorer-api.walletconnect.com',
     'wss://relay.walletconnect.com', 'wss://relay.walletconnect.org', 'wss://www.walletlink.org',
