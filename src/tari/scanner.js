@@ -1,11 +1,15 @@
 import * as rpc from './rpc.js'
 import { viewOutput } from './wallet.js'
+import { cacheClient } from './block-cache.js'
+import { VITE_TARI_CACHE_PUBLIC_KEY, VITE_TARI_CACHE_URL } from './faucet.js'
 
 export async function scan ({ from, to, wallet, detector, signal, onBlock, client = rpc }) {
   let safe = from - 1
-  for (let start = from; start <= to; start += 50) {
+  const configured = client === rpc && VITE_TARI_CACHE_URL && VITE_TARI_CACHE_PUBLIC_KEY
+  if (configured) client = cacheClient(rpc, VITE_TARI_CACHE_URL, VITE_TARI_CACHE_PUBLIC_KEY)
+  for (let start = from; start <= to;) {
     signal?.throwIfAborted()
-    const end = Math.min(to, start + 49)
+    const end = Math.min(to, configured ? Math.floor(start / 50) * 50 + 49 : start + 49)
     const blocks = await client.blocks(start, end, signal)
     if (blocks.length !== end - start + 1) throw new Error('tari.rpcData')
     for (const block of blocks) {
@@ -27,6 +31,7 @@ export async function scan ({ from, to, wallet, detector, signal, onBlock, clien
         safe = block.height
       } finally { outputs.forEach((o) => o.handle.free()) }
     }
+    start = end + 1
   }
   return safe
 }

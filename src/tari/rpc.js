@@ -82,8 +82,8 @@ export async function birthdayHeight (birthdayMs, signal) {
   return integer(typeof j === 'object' ? j.height : j)
 }
 
-export async function header (height, signal) {
-  const j = await get('get_header_by_height', { height }, signal)
+export async function header (height, signal, origin = externalUrls.tariRpc) {
+  const j = await request(`${origin}/get_header_by_height?${new URLSearchParams({ height })}`, { signal })
   const h = j.header || j
   if (integer(h.height) !== height) throw new Error('tari.rpcData')
   return { hash: bytesHex(h.hash, 32), previousHash: bytesHex(h.prev_hash, 32), height, timestamp: timestamp(h.timestamp) }
@@ -127,6 +127,7 @@ export async function blocks (from, to, signal) {
     for (const row of rows) {
       const h = row.height === start.height ? start : await header(row.height, signal)
       if (h.hash !== row.hash || h.timestamp !== row.timestamp || (previous && h.previousHash !== previous.hash)) throw new Error('tari.syncRequired')
+      row.previousHash = h.previousHash
       previous = h
     }
     result.push(...rows)

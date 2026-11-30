@@ -187,7 +187,7 @@ function securityPlugin () {
   async function install (server, preview) {
     const html = (await readFile(resolve(preview ? config.build.outDir : '.', 'index.html'), 'utf8'))
       .replaceAll('__OUTRUNA_SITE_URL__', resolveSiteUrl(process.env.VITE_SITE_URL))
-    const headers = securityHeaders(html, !preview)
+    const headers = securityHeaders(html, !preview, config.env.VITE_TARI_CACHE_URL)
     server.middlewares.use((req, res, next) => {
       for (const [key, value] of Object.entries(headers)) res.setHeader(key, value)
       next()
@@ -199,13 +199,13 @@ function securityPlugin () {
     configureServer: (server) => install(server, false),
     configurePreviewServer: (server) => install(server, true),
     transformIndexHtml: { order: 'post', handler (html) {
-      const policy = metaPolicy(securityHeaders(html, config.command === 'serve')['Content-Security-Policy'])
+      const policy = metaPolicy(securityHeaders(html, config.command === 'serve', config.env.VITE_TARI_CACHE_URL)['Content-Security-Policy'])
       return html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="${policy}" />`)
     } },
     async closeBundle () {
       if (config.command !== 'build') return
       const html = await readFile(resolve(config.build.outDir, 'index.html'), 'utf8')
-      const headers = securityHeaders(html)
+      const headers = securityHeaders(html, false, config.env.VITE_TARI_CACHE_URL)
       await writeFile(resolve(config.build.outDir, '_headers'), `/*\n${Object.entries(headers).map(([key, value]) => `  ${key}: ${value}`).join('\n')}\n`)
       await writeFile(resolve(config.build.outDir, 'security-headers.conf'), Object.entries(headers).map(([key, value]) => `add_header ${key} "${value}" always;`).join('\n') + '\n')
     }
