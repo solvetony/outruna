@@ -3972,6 +3972,44 @@ button:disabled {
   padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
 }
 
+.tari-layer-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0 0;
+}
+
+.tari-layer-tabs .wallet-segment-tab {
+  flex: 1 1 0;
+}
+
+.tari-asset-row {
+  align-items: stretch;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tari-asset-row .tari-asset {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.tari-asset-move {
+  align-self: center;
+  flex: none;
+}
+
+.tari-asset-move.wallet-icon-button {
+  flex-direction: column;
+  font-size: 10px;
+  font-weight: 700;
+  gap: 1px;
+  height: auto;
+  letter-spacing: 0.02em;
+  padding: 5px 7px 4px;
+  width: 38px;
+}
+
 .tari-warning {
   align-items: flex-start;
   background: var(--warning-soft);
@@ -6334,3 +6372,26 @@ button:disabled {
   }:root[data-theme='dark'] .primary-nav-item.active {
     background: var(--accent-soft);
   }
+
+.peer-pay-icon,
+.peer-currency-icon {
+  border-radius: 5px;
+  flex: none;
+  object-fit: cover;
+}
+
+.peer-auth-link {
+  white-space: nowrap;
+}
+
+.fiat-p2p-safety {
+  flex-wrap: wrap;
+}
+
+a.peer-auth-link {
+  color: var(--accent);
+}
+
+a.peer-auth-link {
+  cursor: pointer;
+}

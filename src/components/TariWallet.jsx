@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
-import { AlertTriangle, ArrowUpFromLine, Box, Check, ChevronRight, CircleDollarSign, Coins, Copy, Download, Eye, EyeOff, Globe2, Hash, History, Info, Plus, RefreshCcw, ShieldCheck, Trash2, Upload, Wallet, X } from 'lucide-preact'
+import { AlertTriangle, ArrowRightLeft, ArrowUpFromLine, Box, Check, ChevronRight, CircleDollarSign, Coins, Copy, Download, Eye, EyeOff, Globe2, Hash, History, Info, Plus, RefreshCcw, ShieldCheck, Trash2, Upload, Wallet, X } from 'lucide-preact'
 import qrcode from 'qrcode-generator'
 import { useI18n } from '../i18n/index.jsx'
 import { getNetworkLogoUrl } from '../lib/chains.js'
@@ -10,6 +10,7 @@ import { formatMicro } from '../tari/amount.js'
 import { readBackup } from '../tari/backup.js'
 import { verifyBackup, verificationKey } from '../tari/verify-backup.js'
 import { INPUT_LIMITS } from '../tari/limits.js'
+import { LAYER_STORAGE_PREFIX, CLAIM_MIN_CONFIRMATIONS } from '../tari/l2/constants.js'
 import { passwordStrength } from '../lib/passwordStrength.js'
 import { useEventListener } from '../shared/hooks.js'
 import builtinTokenRegistry from '../../shared/outruna-builtin-tokens.json'
@@ -58,18 +59,19 @@ function AddressText ({ address }) {
   return <><span className='tari-address-prefix'>{address.slice(0, 10)}</span><span aria-hidden='true'>…</span><span className='tari-address-suffix'>{address.slice(-8)}</span></>
 }
 
-function TariAssetDetails ({ state, price, sync, copy, feedback, openExport, openImport, openPassword }) {
+function TariAssetDetails ({ state, price, sync, copy, feedback, openExport, openImport, openPassword, isL2 = false }) {
   const { t } = useI18n()
   const backup = !state.initialized ? 'tari.notInitialized' : state.backupExportedAt ? 'tari.backupExported' : 'tari.backupMissing'
+  const detailAddress = isL2 ? state.l2?.address : state.address
   return <div className='tari-asset-details'>
     <div className='tari-asset-details-list'>
-      <AssetDetailRow icon={Globe2} label={t('wallet.network')}>{t('tari.network')}{sync === 'tari.synced' && <span className='tari-asset-details-dot tari-asset-details-dot--ready' aria-hidden='true' />}</AssetDetailRow>
-      <AssetDetailRow icon={Wallet} label={t('tari.address')}><span className='tari-asset-details-address' title={state.address} aria-label={state.address || t('tari.notInitialized')}>{state.address ? <AddressText address={state.address} /> : t('tari.notInitialized')}</span>{state.address && <button type='button' className='tari-asset-details-copy' onClick={copy} aria-label={t('wallet.copyAddress')} title={t('wallet.copyAddress')}>{feedback === t('tari.addressCopied') ? <Check size={16} aria-hidden='true' /> : <Copy size={16} aria-hidden='true' />}</button>}</AssetDetailRow>
-      <AssetDetailRow icon={Coins} label={t('wallet.symbol')}>{t('tari.symbol')}</AssetDetailRow>
+      <AssetDetailRow icon={Globe2} label={t('wallet.network')}>{t(isL2 ? 'tari.ootleName' : 'tari.network')}{!isL2 && sync === 'tari.synced' && <span className='tari-asset-details-dot tari-asset-details-dot--ready' aria-hidden='true' />}</AssetDetailRow>
+      <AssetDetailRow icon={Wallet} label={t(isL2 ? 'tari.l2Address' : 'tari.address')}><span className='tari-asset-details-address' title={detailAddress} aria-label={detailAddress || t('tari.notInitialized')}>{detailAddress ? <AddressText address={detailAddress} /> : t('tari.notInitialized')}</span>{detailAddress && <button type='button' className='tari-asset-details-copy' onClick={copy} aria-label={t('wallet.copyAddress')} title={t('wallet.copyAddress')}>{feedback === t('tari.addressCopied') ? <Check size={16} aria-hidden='true' /> : <Copy size={16} aria-hidden='true' />}</button>}</AssetDetailRow>
+      <AssetDetailRow icon={Coins} label={t('wallet.symbol')}>{t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</AssetDetailRow>
       <AssetDetailRow icon={Hash} label={t('tari.decimals')}>6</AssetDetailRow>
       <AssetDetailRow icon={Box} label={t('tari.type')}>{t('tari.nativeAsset')}</AssetDetailRow>
       <AssetDetailRow icon={CircleDollarSign} label={`${t('tari.price')} (USD)`}>{price?.usd != null ? formatUsd(price.usd, 6) : t('tari.unavailable')}</AssetDetailRow>
-      <AssetDetailRow icon={RefreshCcw} label={t('tari.sync')}>{t(sync)}{sync === 'tari.synced' && <span className='tari-asset-details-dot tari-asset-details-dot--ready' aria-hidden='true' />}</AssetDetailRow>
+      {!isL2 && <AssetDetailRow icon={RefreshCcw} label={t('tari.sync')}>{t(sync)}{sync === 'tari.synced' && <span className='tari-asset-details-dot tari-asset-details-dot--ready' aria-hidden='true' />}</AssetDetailRow>}
       <AssetDetailRow icon={ShieldCheck} label={t('tari.backup')}><span className={backup === 'tari.backupMissing' ? 'tari-status-missing' : ''}>{t(backup)}</span>{backup !== 'tari.notInitialized' && <span className={`tari-asset-details-dot ${backup === 'tari.backupExported' ? 'tari-asset-details-dot--ready' : 'tari-asset-details-dot--warning'}`} aria-hidden='true' />}</AssetDetailRow>
     </div>
     <div className='tari-asset-details-notice'><Info size={16} aria-hidden='true' /><span>{t('tari.localWarning')}</span></div>
@@ -169,9 +171,25 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
   const [picker, setPicker] = useState(false)
   const [price, setPrice] = useState(null)
   const [feedback, setFeedback] = useState('')
+  const [layer, setLayer] = useState('l1')
   const feedbackTimer = useRef()
   const prompted = useRef('')
   const manager = () => state.manager.current
+  const isL2 = layer === 'l2'
+  const l2 = state.l2 || {}
+  const activeAddress = isL2 ? l2.address : state.address
+  const layerStorageKey = () => `${LAYER_STORAGE_PREFIX}${manager()?.userId || state.address || ''}`
+  useEffect(() => {
+    if (!state.address) return
+    try {
+      const saved = localStorage.getItem(layerStorageKey())
+      if (saved === 'l1' || saved === 'l2') setLayer(saved)
+    } catch {}
+  }, [state.address])
+  const switchLayer = (next) => {
+    setLayer(next)
+    try { localStorage.setItem(layerStorageKey(), next) } catch {}
+  }
   const errorText = (e) => t(e?.message?.startsWith('tari.') ? e.message : 'tari.generalError')
   useEffect(() => {
     if (!selected) return
@@ -194,29 +212,31 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
   const copy = async () => {
     window.clearTimeout(feedbackTimer.current)
     try {
-      await navigator.clipboard.writeText(state.address)
+      await navigator.clipboard.writeText(activeAddress)
       showFeedback(t('tari.addressCopied'))
     } catch (e) {
       showFeedback(errorText(e))
     }
   }
   const openExport = () => setSheet('export')
+  const l2Total = l2.totalMicro != null ? BigInt(l2.totalMicro) : null
   const fiat = state.displayKnown && price?.usd != null ? formatUsd(Number(formatMicro(state.displayTotalMicro)) * price.usd) : t('tari.unavailable')
+  const l2Fiat = l2Total != null && price?.usd != null ? formatUsd(Number(formatMicro(l2Total)) * price.usd) : t('tari.unavailable')
   const sync = state.syncing ? 'tari.syncing' : state.syncError ? 'tari.syncError' : state.known ? 'tari.synced' : 'tari.unknown'
   const syncProgress = state.syncing && state.lastSafeScannedHeight != null && state.tipHeight != null
     ? `${state.lastSafeScannedHeight} / ${state.tipHeight}`
     : state.syncError ? t('tari.retry') : t(sync)
   const qr = useMemo(() => {
-    if (!state.address) return null
+    if (!activeAddress) return null
     const code = qrcode(0, 'M')
-    code.addData(state.address)
+    code.addData(activeAddress)
     code.make()
     const size = code.getModuleCount()
     const cells = []
     for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (code.isDark(y, x)) cells.push(`M${x + 4},${y + 4}h1v1h-1z`)
     return <svg viewBox={`0 0 ${size + 8} ${size + 8}`} xmlns='http://www.w3.org/2000/svg' shapeRendering='crispEdges'>
       <rect width={size + 8} height={size + 8} fill='white' /><path d={cells.join('')} fill='black' /></svg>
-  }, [state.address])
+  }, [activeAddress])
   const close = () => { if (manager()?.cancelOperation() !== false) { if (sheet === 'send') manager()?.lockSpend(); setSheet(null) } }
   return <>
     {selected && <>
@@ -228,12 +248,18 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
           <div className='wallet-subtitle'><TariIcon /><span>{t('tari.name')}</span>{state.known && <span className='online-dot' />}</div></div></div>
         <div className='wallet-header-actions tari-header-actions'><span className={state.syncError ? 'tari-sync tari-sync--error' : 'tari-sync'} role='status'>{syncProgress}</span>
           <button className='icon-button' onClick={() => manager()?.refresh()} disabled={state.syncing || !state.initialized} aria-label={t('common.refresh')}><RefreshCcw size={18} /></button></div></header>
-      {showOverview && <><div className='hero-card'><div className='hero-balance-copy'><p className='hero-label'>{t('wallet.portfolio')}</p><strong className='hero-number'>{fiat}</strong></div>
-        {(state.syncing || !state.displayKnown || price?.usd == null) && <p className='portfolio-value-note'>{t(`walletFeedback.${state.syncing && state.displayKnown ? 'refreshing' : state.displayKnown ? 'unavailable' : 'unknown'}`)}</p>}
+      {showOverview && <><div className='tari-layer-tabs' role='tablist' aria-label={t('tari.title')}>
+        <button type='button' role='tab' aria-selected={!isL2} className={`wallet-segment-tab ${!isL2 ? 'active' : ''}`} onClick={() => switchLayer('l1')}>{t('tari.layerL1')}</button>
+        <button type='button' role='tab' aria-selected={isL2} className={`wallet-segment-tab ${isL2 ? 'active' : ''}`} onClick={() => switchLayer('l2')}>{t('tari.layerL2')}</button>
+      </div>
+      <div className='hero-card'><div className='hero-balance-copy'><p className='hero-label'>{t('wallet.portfolio')}</p><strong className='hero-number'>{isL2 ? (l2Total != null ? `${formatMicro(l2Total)} ${t('tari.ootleSymbol')}` : t('tari.unknown')) : fiat}</strong></div>
+        {isL2
+          ? <p className='portfolio-value-note'>{l2.unlocked ? l2Fiat : t('tari.l2CachedBalanceNote')}</p>
+          : (state.syncing || !state.displayKnown || price?.usd == null) && <p className='portfolio-value-note'>{t(`walletFeedback.${state.syncing && state.displayKnown ? 'refreshing' : state.displayKnown ? 'unavailable' : 'unknown'}`)}</p>}
         <div className='hero-wallet-row'><div className='hero-account-control'>
           <button className='hero-network-trigger' onClick={() => setPicker(!picker)} aria-label={t('wallet.switchNetwork')} aria-expanded={picker}><TariIcon className='network-logo network-logo-md' /></button>
-          <span className='hero-account-address' title={state.address}>{state.initialized ? formatAddress(state.address, 8, 6) : t(state.busy ? 'tari.preparing' : 'tari.notInitialized')}</span>
-          <button className='hero-copy-button' onClick={copy} disabled={!state.address} aria-label={t('wallet.copyAddress')}><Copy size={15} /></button></div>
+          <span className='hero-account-address' title={activeAddress}>{isL2 ? (l2.address ? formatAddress(l2.address, 8, 6) : t('tari.unknown')) : state.initialized ? formatAddress(state.address, 8, 6) : t(state.busy ? 'tari.preparing' : 'tari.notInitialized')}</span>
+          <button className='hero-copy-button' onClick={copy} disabled={!activeAddress} aria-label={t('wallet.copyAddress')}><Copy size={15} /></button></div>
           {picker && <div className='hero-network-picker'><div className='chain-strip-scroll'>{networks.map((chain) => chain.family === 'tari'
             ? <button key={chain.key} className='chain-pill active' aria-label={chain.name} title={chain.name} onClick={() => setPicker(false)}><TariIcon /></button>
             : <button key={chain.key} className='chain-pill' onClick={() => { setPicker(false); onEvm(chain) }} title={chain.name} aria-label={chain.name}><img className='network-logo network-logo-sm' src={getNetworkLogoUrl(chain.id)} alt='' /></button>)}</div></div>}
@@ -246,14 +272,19 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
       {!state.initialized && <><button className='wallet-button wallet-button--primary' disabled={state.busy} onClick={() => manager()?.open(true).then(() => manager()?.refresh()).catch((e) => setFeedback(errorText(e)))}>{t(state.error ? 'tari.retry' : 'tari.create')}</button>
         <button className='toggle-button' onClick={() => setSheet('settings')}>{t('tari.title')}</button></>}
       {showAssets && state.initialized && <section className='assets-section'><div className='assets-list'>
-        <button className='asset-row asset-row-clickable tari-asset' onClick={() => setSheet('details')}><div className='asset-left'><TariIcon className='coin-icon' /><div className='asset-copy'><strong>{t('tari.symbol')}</strong><p>{t('tari.name')}</p><span className='asset-price'>{price?.usd != null ? formatUsd(price.usd, 6) : t('tari.unavailable')}</span></div></div>
-          <div className='asset-right'><strong>{state.displayKnown ? `${formatMicro(state.displayTotalMicro)} ${t('tari.symbol')}` : t('tari.unknown')}</strong><span>{fiat}</span></div></button>
+        <div className='tari-asset-row'>
+          {!isL2 && <button type='button' className='wallet-icon-button tari-asset-move' aria-label={t('tari.bridge')} title={t('tari.bridge')} onClick={() => setSheet('bridge')}><ArrowRightLeft size={17} aria-hidden='true' /><span aria-hidden='true'>L2</span></button>}
+          <button className='asset-row asset-row-clickable tari-asset' onClick={() => setSheet('details')}><div className='asset-left'><TariIcon className='coin-icon' /><div className='asset-copy'><strong>{t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</strong><p>{t(isL2 ? 'tari.ootleName' : 'tari.name')}</p><span className='asset-price'>{price?.usd != null ? formatUsd(price.usd, 6) : t('tari.unavailable')}</span></div></div>
+            <div className='asset-right'><strong>{isL2 ? (l2Total != null ? `${formatMicro(l2Total)} ${t('tari.ootleSymbol')}` : t('tari.unknown')) : state.displayKnown ? `${formatMicro(state.displayTotalMicro)} ${t('tari.symbol')}` : t('tari.unknown')}</strong><span>{isL2 ? l2Fiat : fiat}</span></div></button>
+        </div>
       </div></section>}
       </>}
     </>}
     {feedback && <p role='status' className='tari-feedback'>{feedback}</p>}
-    {sheet && <Sheet key={sheet} title={t({ receive: 'tari.receive', send: 'tari.send', history: 'tari.history', settings: 'tari.title', export: 'tari.exportTitle', password: 'tari.changePassword', import: 'tari.import', verify: 'tari.verifyBackup', details: 'tari.details' }[sheet])} subtitle={sheet === 'details' ? t('tari.network') : null} onClose={close}>
-      {sheet === 'receive' && <><div className='deposit-steps'>
+    {sheet && <Sheet key={sheet} title={isL2 && sheet === 'receive' ? t('tari.l2Receive') : isL2 && sheet === 'send' ? t('tari.l2Send') : t({ receive: 'tari.receive', send: 'tari.send', history: 'tari.history', settings: 'tari.title', export: 'tari.exportTitle', password: 'tari.changePassword', import: 'tari.import', verify: 'tari.verifyBackup', details: 'tari.details', bridge: 'tari.bridge' }[sheet])} subtitle={sheet === 'details' ? t('tari.network') : null} onClose={close}>
+      {sheet === 'receive' && (isL2
+        ? <L2Receive state={state} qr={qr} copy={copy} feedback={feedback} errorText={errorText} />
+        : <><div className='deposit-steps'>
         <div className='deposit-step deposit-qr-layout'>
           <span className='deposit-step-number'>1</span>
           <div className='deposit-step-content'><strong className='deposit-step-title'>{t('deposit.scan')}</strong><span className='deposit-step-description'>{t('tari.receiveSubtitle')}</span></div>
@@ -268,17 +299,20 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
           </div>
         </div>
         <div className='deposit-safety-note'><Info size={15} /><span>{t('tari.receiveNotice')}</span></div>
-      </div></>}
+      </div></>)}
       {sheet === 'settings' && <TariSettings state={state} copy={copy} openExport={openExport} openImport={() => setSheet('import')} openPassword={() => setSheet('password')} openVerify={() => setSheet('verify')} onClose={close} errorText={errorText} />}
       {sheet === 'verify' && <Import state={state} verify onClose={close} errorText={errorText} />}
-      {sheet === 'details' && <TariAssetDetails state={state} price={price} sync={sync} copy={copy} feedback={feedback} openExport={openExport} openImport={() => setSheet('import')} openPassword={() => setSheet('password')} />}
+      {sheet === 'details' && <TariAssetDetails state={state} price={price} sync={sync} copy={copy} feedback={feedback} isL2={isL2} openExport={openExport} openImport={() => setSheet('import')} openPassword={() => setSheet('password')} />}
       {sheet === 'export' && <Export state={state} onClose={close} onSuccess={() => setFeedback(t('tari.backupExported'))} errorText={errorText} />}
       {sheet === 'password' && <Export state={state} changePassword onClose={close} onSuccess={() => setFeedback(t('tari.passwordChanged'))} errorText={errorText} />}
       {sheet === 'import' && <Import state={state} onClose={close} errorText={errorText} />}
-      {sheet === 'send' && <Send state={state} onClose={close} errorText={errorText} onSuccess={() => showFeedback(t('tari.sent'), 2000)} />}
-      {sheet === 'history' && <>{!state.history.length && <p>{t('tari.emptyHistory')}</p>}{[...state.history].reverse().map((tx) => <article className='tari-history' key={tx.id}>
-        <Row label={t(`tari.${tx.direction}`)}>{formatMicro(tx.amountMicro)} {t('tari.symbol')}</Row><Row label={t(`tari.${tx.status}`)}>{new Date(tx.createdAt).toLocaleString()}</Row>
-        {tx.recipient && <p className='tari-address'>{tx.recipient}</p>}<Row label={t('tari.fee')}>{formatMicro(tx.feeMicro)} {t('tari.symbol')}</Row>{tx.minedHeight != null && <Row label={t('tari.height')}>{tx.minedHeight}</Row>}
+      {sheet === 'bridge' && <L2Bridge state={state} onClose={close} errorText={errorText} />}
+      {sheet === 'send' && (isL2
+        ? <L2Send state={state} onClose={close} errorText={errorText} onSuccess={() => showFeedback(t('tari.sent'), 2000)} />
+        : <Send state={state} onClose={close} errorText={errorText} onSuccess={() => showFeedback(t('tari.sent'), 2000)} />)}
+      {sheet === 'history' && <>{!(isL2 ? l2.activity || [] : state.history).length && <p>{t('tari.emptyHistory')}</p>}{(isL2 ? [...(l2.activity || [])] : [...state.history]).reverse().map((tx) => <article className='tari-history' key={tx.id}>
+        <Row label={t(`tari.${tx.direction}`)}>{formatMicro(tx.amountMicro)} {t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</Row><Row label={t(`tari.${tx.status}`)}>{new Date(tx.createdAt).toLocaleString()}</Row>
+        {tx.recipient && <p className='tari-address'>{tx.recipient}</p>}{tx.feeMicro != null && <Row label={t('tari.fee')}>{formatMicro(tx.feeMicro)} {t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</Row>}{tx.minedHeight != null && <Row label={t('tari.height')}>{tx.minedHeight}</Row>}
       </article>)}</>}
     </Sheet>}
   </>
@@ -370,6 +404,121 @@ function Remove ({ state, onClose, errorText, compact = false }) {
       if (!confirm) { setConfirm(true); return }
       try { await state.manager.current.remove(); onClose() } catch (e) { setError(errorText(e)) }
     }}><Trash2 size={compact ? 20 : 16} /><span>{t(compact && !confirm ? 'tari.removeAction' : 'tari.remove')}</span></button></>
+}
+
+function L2Receive ({ state, qr, copy, feedback, errorText }) {
+  const { t } = useI18n()
+  const [password, setPassword] = useState('')
+  const [show, setShow] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const l2 = state.l2 || {}
+  if (!l2.address) {
+    return <><p>{t('tari.l2DeriveAddress')}</p>
+      <Password id='tari-l2-receive-password' label={t('tari.unlockPassword')} value={password} onInput={setPassword} show={show} onToggle={() => setShow(!show)} autoComplete='current-password' />
+      {error && <p role='alert' className='swap-error'>{error}</p>}
+      <button className='wallet-button wallet-button--primary' disabled={busy || !password} onClick={async () => {
+        if (busy) return
+        setBusy(true)
+        setError('')
+        try {
+          await state.manager.current.unlockSpend(password)
+          setPassword('')
+        } catch (e) { setError(errorText(e)) } finally { setBusy(false) }
+      }}>{t(busy ? 'tari.decrypting' : 'tari.unlockMinute')}</button></>
+  }
+  return <div className='deposit-steps'>
+    <div className='deposit-step deposit-qr-layout'>
+      <span className='deposit-step-number'>1</span>
+      <div className='deposit-step-content'><strong className='deposit-step-title'>{t('deposit.scan')}</strong><span className='deposit-step-description'>{t('tari.l2ReceiveSubtitle')}</span></div>
+      <div className='deposit-qr-card'><div className='deposit-qr-image' role='img' aria-label={t('tari.qr')}>{qr}</div></div>
+    </div>
+    <div className='deposit-step'>
+      <span className='deposit-step-number'>2</span>
+      <div className='deposit-step-content'><strong className='deposit-step-title'>{t('deposit.copyTitle')}</strong><span className='deposit-step-description'>{t('deposit.copyDescription')}</span>
+        <div className='deposit-address-control'><TariIcon className='deposit-address-network-icon' /><span className='deposit-address-text tari-address' title={l2.address}><AddressText address={l2.address} /></span>
+          <button className='deposit-address-copy' type='button' onClick={copy} aria-label={t('wallet.copyAddress')} title={t('wallet.copyAddress')}>{feedback ? <Check size={15} /> : <Copy size={15} />}</button></div>
+        {feedback && <span className='deposit-copy-feedback'><Check size={12} />{feedback}</span>}
+      </div>
+    </div>
+    <div className='deposit-safety-note'><Info size={15} /><span>{t('tari.l2ReceiveNotice')}</span></div>
+  </div>
+}
+
+function L2Send ({ state, onClose, onSuccess, errorText }) {
+  const { t } = useI18n()
+  const [recipient, setRecipient] = useState(''), [amount, setAmount] = useState(''), [review, setReview] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [password, setPassword] = useState(''), [show, setShow] = useState(false)
+  const l2 = state.l2 || {}
+  const available = l2.totalMicro != null ? BigInt(l2.totalMicro) : null
+  const action = async (fn) => { if (busy) return; setBusy(true); setError(''); try { await fn() } catch (e) { setError(errorText(e)) } finally { setBusy(false) } }
+  return <>{review ? <><h3>{t('tari.review')}</h3>
+    <Row label={t('tari.recipient')}>{review.recipient}</Row>
+    <Row label={t('tari.amount')}>{formatMicro(review.amountMicro)} {t('tari.ootleSymbol')}</Row>
+    <Row label={t('wallet.network')}>{t('tari.ootleName')}</Row>
+    <button className='wallet-button wallet-button--secondary' disabled={busy} onClick={() => setReview(null)}>{t('tari.back')}</button>
+    {!state.unlocked && <><Password id='tari-l2-spend-password' label={t('tari.unlockPassword')} value={password} onInput={setPassword} show={show} onToggle={() => setShow(!show)} autoComplete='current-password' />
+      <button className='wallet-button wallet-button--primary' disabled={busy || !password} onClick={() => action(async () => { await state.manager.current.unlockSpend(password); setPassword('') })}>{t(busy ? 'tari.decrypting' : 'tari.unlockMinute')}</button></>}
+    {state.unlocked && <><p className='tari-unlock-note'><Info size={15} aria-hidden='true' />{t('tari.unlockNotice')}</p>
+      <button className='wallet-button wallet-button--primary' disabled={busy} onClick={() => action(async () => { await state.manager.current.sendL2(review); onSuccess(); state.manager.current.refresh(); onClose() })}>{t(busy ? 'tari.signing' : 'tari.confirmSend')}</button></>}</>
+    : <form className='tari-stack' onSubmit={(e) => { e.preventDefault(); action(async () => setReview(await state.manager.current.prepareL2(recipient, amount))) }}>
+      <label className='form-field'><span>{t('tari.recipient')}</span><input maxLength={INPUT_LIMITS.address} value={recipient} onInput={(e) => setRecipient(e.currentTarget.value)} placeholder={t('tari.l2RecipientPlaceholder')} autoCapitalize='off' spellCheck={false} /></label>
+      <label className='form-field'><span>{t('tari.amount')} ({t('tari.ootleSymbol')})</span>
+        <div className='swap-amount-card wallet-amount-card'><input maxLength={INPUT_LIMITS.amount} inputMode='decimal' value={amount} onInput={(e) => setAmount(e.currentTarget.value)} placeholder='0.00' />
+          <button type='button' className='wallet-button wallet-button--compact wallet-button--ghost swap-max-button' disabled={busy || available == null} onClick={() => setAmount(available != null ? formatMicro(available) : '')}>{t('common.max')}</button></div>
+      </label>
+      <Row label={t('tari.available')}>{available != null ? `${formatMicro(available)} ${t('tari.ootleSymbol')}` : t('tari.unknown')}</Row>
+      <button className='wallet-button wallet-button--primary' disabled={busy || available == null || available <= 0n}>{t('tari.review')}</button></form>}
+    {error && <p role='alert' className='swap-error'>{error}</p>}</>
+}
+
+function L2Bridge ({ state, onClose, errorText }) {
+  const { t } = useI18n()
+  const [amount, setAmount] = useState(''), [review, setReview] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const [password, setPassword] = useState(''), [show, setShow] = useState(false)
+  const [fee, setFee] = useState(null)
+  const l2 = state.l2 || {}
+  const burns = l2.burns || []
+  const statusLabel = (status) => t(`tari.bridgeStatus${status[0].toUpperCase()}${status.slice(1)}`)
+  useEffect(() => {
+    let cancelled = false
+    state.manager.current.estimate(amount).then((value) => { if (!cancelled) setFee(value) }).catch(() => { if (!cancelled) setFee(null) })
+    return () => { cancelled = true }
+  }, [amount, state.availableMicro])
+  const action = async (fn) => { if (busy) return; setBusy(true); setError(''); try { await fn() } catch (e) { setError(errorText(e)) } finally { setBusy(false) } }
+  return <><div className='deposit-safety-note'><Info size={15} /><span>{t('tari.bridgeBurnNotice')}</span></div>
+    {review ? <><h3>{t('tari.review')}</h3>
+      <Row label={t('tari.amount')}>{formatMicro(review.amountMicro)} {t('tari.symbol')}</Row>
+      <Row label={t('tari.fee')}>{formatMicro(review.feeMicro)} {t('tari.symbol')}</Row>
+      <Row label={t('tari.total')}>{formatMicro(review.amountMicro + review.feeMicro)} {t('tari.symbol')}</Row>
+      <Row label={t('tari.l2Address')}><AddressText address={l2.address || review.claimPublicKeyHex} /></Row>
+      <button className='wallet-button wallet-button--secondary' disabled={busy} onClick={() => setReview(null)}>{t('tari.back')}</button>
+      {!state.unlocked && <><Password id='tari-bridge-password' label={t('tari.unlockPassword')} value={password} onInput={setPassword} show={show} onToggle={() => setShow(!show)} autoComplete='current-password' />
+        <button className='wallet-button wallet-button--primary' disabled={busy || !password} onClick={() => action(async () => { await state.manager.current.unlockSpend(password); setPassword('') })}>{t(busy ? 'tari.decrypting' : 'tari.unlockMinute')}</button></>}
+      {state.unlocked && <><p className='tari-unlock-note'><Info size={15} aria-hidden='true' />{t('tari.unlockNotice')}</p>
+        <button className='wallet-button wallet-button--primary' disabled={busy} onClick={() => action(async () => { await state.manager.current.burnToL2(review); state.manager.current.refresh(); onClose() })}>{t(busy ? 'tari.signing' : 'tari.confirmSend')}</button></>}</>
+      : <form className='tari-stack' onSubmit={(e) => { e.preventDefault(); action(async () => setReview(await state.manager.current.prepareBurn(amount))) }}>
+        <label className='form-field'><span>{t('tari.amount')} ({t('tari.symbol')})</span>
+          <div className='swap-amount-card wallet-amount-card'><input maxLength={INPUT_LIMITS.amount} inputMode='decimal' value={amount} onInput={(e) => setAmount(e.currentTarget.value)} placeholder='0.00' />
+            <button type='button' className='wallet-button wallet-button--compact wallet-button--ghost swap-max-button' disabled={busy || !state.known} onClick={() => action(async () => setAmount(formatMicro(await state.manager.current.max())))}>{t('common.max')}</button></div>
+        </label>
+        <Row label={t('tari.available')}>{state.known ? `${formatMicro(state.availableMicro)} ${t('tari.symbol')}` : t('tari.unknown')}</Row>
+        <Row label={t('tari.fee')}>{fee == null ? t('tari.unavailable') : `${formatMicro(fee)} ${t('tari.symbol')}`}</Row>
+        <button className='wallet-button wallet-button--primary' disabled={busy || !state.known || state.syncing || state.availableMicro <= 0n}>{t('tari.review')}</button></form>}
+    {error && <p role='alert' className='swap-error'>{error}</p>}
+    <h3>{t('tari.history')}</h3>
+    {!burns.length && <p>{t('tari.bridgeEmpty')}</p>}
+    {burns.map((record) => <article className='tari-history' key={record.id}>
+      <Row label={t('tari.amount')}>{formatMicro(record.amountMicro)} {t('tari.symbol')}</Row>
+      <Row label={statusLabel(record.status)}>{new Date(record.createdAt).toLocaleString()}</Row>
+      {record.status === 'mined' && record.minedHeight != null && state.tipHeight != null &&
+        <Row label={t('tari.bridgeConfirmations')}>{Math.max(0, state.tipHeight - record.minedHeight + 1)} / {CLAIM_MIN_CONFIRMATIONS}</Row>}
+      {record.claim && <Row label={t('tari.bridgeStatusClaimed')}>{formatMicro(record.claim.claimedAmount)} {t('tari.ootleSymbol')}</Row>}
+      {record.claimedElsewhere && record.claimedMicro != null && <Row label={t('tari.bridgeStatusClaimed')}>{formatMicro(record.claimedMicro)} {t('tari.ootleSymbol')}</Row>}
+      {record.lastError && <p role='alert' className='swap-error'>{errorText({ message: record.lastError })}</p>}
+      {state.unlocked && record.status === 'mined' && record.outputProof && record.nextAttemptAt &&
+        <button className='wallet-button wallet-button--secondary' disabled={busy} onClick={() => action(() => state.manager.current.claimL2Burn(record.id))}>{t('tari.bridgeClaimNow')}</button>}
+    </article>)}</>
 }
 
 function Send ({ state, onClose, onSuccess, errorText }) {

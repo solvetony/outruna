@@ -214,7 +214,7 @@ function securityPlugin () {
 
 export default defineConfig({
   plugins: [preact(), wasm(), versionRoutePlugin(), coingeckoRoutePlugin(), seoHtmlPlugin(), sriForJavaScriptPlugin(), securityPlugin()],
-  optimizeDeps: { exclude: ['@chironbuilder/tari-l1-wasm'] },
+  optimizeDeps: { exclude: ['@chironbuilder/tari-l1-wasm', '@chironbuilder/ootle-sdk', '@chironbuilder/ootle-wasm-legacy', '@tari-project/ootle', '@tari-project/ootle-wasm', '@tari-project/ootle-wasm-bor', '@tari-project/ootle-indexer', '@tari-project/ootle-ts-bindings', '@tari-project/ootle-secret-key-wallet'] },
   worker: { format: 'es', plugins: () => [wasm()] },
   build: {
     target: 'esnext',

@@ -65,6 +65,8 @@ Tari recovery uses a password-protected downloadable `.backup` file instead of a
 
 **Telegram or email login alone cannot recover Tari on a new device. Keep the `.backup` file and its password; Outruna cannot reset that password.** The encrypted local browser copy makes reopening convenient on the same device, but clearing browser or site data removes that local access. An exported status only means the download started, so check that you kept the file.
 
+The same Tari wallet also carries an Ootle L2 layer, shown as the **Ootle (TARI)** tab beside **Tari L1 (XTM)**. Both layers derive from the same backup file and password. Ootle shows the `otl_…` receive address and TARI balance, sends TARI, and tracks moves from L1: burning XTM to the wallet's own Ootle account is claimable as TARI after 785 L1 confirmations (about 26 hours), automatically while the wallet is unlocked. L2 spending is unlocked with the same Tari password window as L1.
+
 See [Tari recovery and deployment notes](docs/tari.md) for the backup format, security limits, and fixed broadcast proxy requirement.
 
 ## Swaps And Fees
@@ -146,7 +148,7 @@ For Telegram sign-in, use all three layers: a strong device lock, Telegram's app
 - **Client endpoints and external services:** [`src/lib/urls.js`](src/lib/urls.js) is the central registry for first-party API endpoints, RPCs, explorers, and other client-side third-party URLs. New client network destinations must be added and reviewed there rather than introduced as ad hoc URL literals.
 - **Wallet token allowlist:** [`shared/outruna-builtin-tokens.json`](shared/outruna-builtin-tokens.json) defines the built-in assets shown by the wallet, including XTM.
 - **P2P stablecoin allowlist:** [`shared/outruna-fiat-p2p-tokens.json`](shared/outruna-fiat-p2p-tokens.json) defines the stablecoins accepted by the P2P invoice flow.
-- **Build version and integrity:** the deployed build identifies itself at [`https://outruna.top/napi/version`](https://outruna.top/napi/version). For a local production build, run `npm run verify`; it verifies `dist/SHA256SUMS` and `dist/SHA256SUMS.sig` against the trusted [`release-public.pem`](release-public.pem), then verifies every listed asset hash.
+- **Build version and integrity:** the deployed build identifies itself at [`https://outruna.top/napi/version`](https://outruna.top/napi/version). For a local production build, run `pnpm verify`; it verifies `dist/SHA256SUMS` and `dist/SHA256SUMS.sig` against the trusted [`release-public.pem`](release-public.pem), then verifies every listed asset hash.
 
 ## Important Limitations And Risks
 
@@ -208,44 +210,44 @@ The frontend includes an automated Node test suite under [`test/`](test/) focuse
 Run the focused suite with:
 
 ```bash
-npm test
+pnpm test
 ```
 
 ## Development
 
-Tari Mainnet queries use `https://rpc.tari.com`; transaction broadcast requires the fixed same-origin `/rpc/tari/mainnet/json_rpc` reverse proxy described in [Tari deployment notes](docs/tari.md). Signing and watch-only scanning use the pinned upstream npm package [@chironbuilder/tari-l1-wasm 5.6.0-pre.7](https://www.npmjs.com/package/@chironbuilder/tari-l1-wasm/v/5.6.0-pre.7).
+Tari Mainnet queries use `https://rpc.tari.com`; transaction broadcast requires the fixed same-origin `/rpc/tari/mainnet/json_rpc` reverse proxy described in [Tari deployment notes](docs/tari.md). Signing and watch-only scanning use the pinned upstream npm package [@chironbuilder/tari-l1-wasm 6.0.1-pre.2](https://www.npmjs.com/package/@chironbuilder/tari-l1-wasm/v/6.0.1-pre.2). The Ootle L2 layer uses [@chironbuilder/ootle-sdk](https://www.npmjs.com/package/@chironbuilder/ootle-sdk) and [tari-cipherseed](https://www.npmjs.com/package/tari-cipherseed), and queries the Ootle indexer at `https://indexer-a.ootle.tari.com` directly.
 
-Requirements: Node.js and npm. The frontend calls the configured Outruna API and third-party services, so a local build is not a standalone offline wallet.
+Requirements: Node.js and pnpm. The frontend calls the configured Outruna API and third-party services, so a local build is not a standalone offline wallet.
 
 ```bash
-npm ci
-npm run dev
+pnpm install --frozen-lockfile
+pnpm dev
 ```
 
 Run checks:
 
 ```bash
-npm test
-npm run build
-npm run verify
+pnpm test
+pnpm build
+pnpm verify
 ```
 
-`npm run build` creates a signed, verified production build under `dist/`. End builds outputs could only be pushed by repository owner.
+`pnpm build` creates a signed, verified production build under `dist/`. End builds outputs could only be pushed by repository owner.
 
 ### Local visual checks
 
-`npm run test:visual` starts Vite if needed and captures onboarding, preferences, EVM wallet/deposit/withdraw/settings, Tari wallet/details/settings in light, dark and e-ink themes, deposit, export/password strength, import, backup verification and transaction review. It reuses isolated browser fixtures: no login, live signing or broadcasting is required. The Tari test downloads an encrypted backup, rejects a wrong password, and verifies the correct password without changing the wallet address.
+`pnpm test:visual` starts Vite if needed and captures onboarding, preferences, EVM wallet/deposit/withdraw/settings, Tari wallet/details/settings in light, dark and e-ink themes, deposit, export/password strength, import, backup verification and transaction review. It reuses isolated browser fixtures: no login, live signing or broadcasting is required. The Tari test downloads an encrypted backup, rejects a wrong password, and verifies the correct password without changing the wallet address.
 
-Optional real email login: set `MAILTM_API_BASE`, `MAILTM_ADDRESS` and `MAILTM_PASSWORD` in the ignored `.env`, then run `npm run test:visual:login`. Allow `http://127.0.0.1:5175` in the Privy app's allowed origins. Application files are local; Privy authentication remains real. This polls only new mail.tm messages, without deleting messages. It may create or sign into the configured test account; no transaction is submitted. Live login traces are disabled to avoid recording verification codes. No authenticated browser state is saved.
+Optional real email login: set `MAILTM_API_BASE`, `MAILTM_ADDRESS` and `MAILTM_PASSWORD` in the ignored `.env`, then run `pnpm test:visual:login`. Allow `http://127.0.0.1:5175` in the Privy app's allowed origins. Application files are local; Privy authentication remains real. This polls only new mail.tm messages, without deleting messages. It may create or sign into the configured test account; no transaction is submitted. Live login traces are disabled to avoid recording verification codes. No authenticated browser state is saved.
 
 Russian and Chinese views also check translated warnings and backup-verification controls. Open a saved run with `npx playwright show-report .artifacts/visual/<timestamp>/report`.
 
-Screenshots, an HTML report and failure traces are retained per run under `.artifacts/visual/<timestamp>/`. To label a run, use `VISUAL_RUN=before-change npm run test:visual`. These artifacts are ignored by Git. Screenshot attachments show real addresses and QR codes. Only baseline comparisons temporarily normalize Tari's random public address and QR display to a fixed public example, then restore the DOM. Wallet state and cryptography are untouched. Export/verification uses the newly downloaded encrypted file and a generated password, not a preset backup or password.
+Screenshots, an HTML report and failure traces are retained per run under `.artifacts/visual/<timestamp>/`. To label a run, use `VISUAL_RUN=before-change pnpm test:visual`. These artifacts are ignored by Git. Screenshot attachments show real addresses and QR codes. Only baseline comparisons temporarily normalize Tari's random public address and QR display to a fixed public example, then restore the DOM. Wallet state and cryptography are untouched. Export/verification uses the newly downloaded encrypted file and a generated password, not a preset backup or password.
 
 ```bash
-npm run test:visual -- --project=mobile
-npm run test:visual:update
-npm run test:visual:compare
+pnpm test:visual -- --project=mobile
+pnpm test:visual:update
+pnpm test:visual:compare
 ```
 
 The update command creates local, Git-ignored baselines in `test/visual/snapshots/`. Screenshots, baselines and reports are not committed. Comparison failures retain expected/actual/diff images. Projects cover 320px and 390px mobile layouts and desktop. Tests use `/usr/bin/google-chrome` when available, otherwise Playwright Chromium (`npx playwright install chromium`). Set `CHROME_BIN` to use another installed Chromium executable.
@@ -272,6 +274,6 @@ Contributions are welcome through focused issues and pull requests.
 1. Keep changes scoped and explain the user-facing or security impact in the PR.
 2. Follow the repository's StandardJS style: no semicolons, consistent existing patterns, and no unrelated formatting churn.
 3. Add or update focused tests when behavior changes. Major changes must include dedicated tests that cover the new behavior and its important failure paths.
-4. Run `npm test` and `npm run build` before opening a PR.
+4. Run `pnpm test` and `pnpm build` before opening a PR.
 5. Do not commit `dist/`, generated production assets, credentials, private signing keys, `.env` files, user data, or local editor and workspace settings like `.vscode/` or `.idea/`.
 6. Preserve localization and test the affected Telegram-sized layouts where UI text changes.

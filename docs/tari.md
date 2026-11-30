@@ -2,7 +2,7 @@
 
 Tari is a separate wallet family. The six numeric EVM network IDs and Privy provider remain unchanged. `src/tari/` owns the WASM, recovery, storage, scanner and transaction boundary. `src/components/TariWallet.jsx` uses Outruna's existing sheets, navigation styles, QR generator, icons and localization. English Tari messages inherit into all seven supported language dictionaries pending translation review.
 
-Signing and watch-only scanning share the upstream `@chironbuilder/tari-l1-wasm` npm package, pinned to `5.6.0-pre.7` with registry integrity recorded in `package-lock.json`. Existing seed backups, private view keys and local wallet records remain compatible; no wallet reset or re-import is required.
+Signing and watch-only scanning share the upstream `@chironbuilder/tari-l1-wasm` npm package, pinned to `6.0.1-pre.2` with registry integrity recorded in `pnpm-lock.yaml`. Existing seed backups, private view keys and local wallet records remain compatible; no wallet reset or re-import is required.
 
 ## Recovery and local security
 
@@ -36,6 +36,20 @@ The pinned WASM builder uses a two-output fee reserve, even for an exact no-chan
 
 Only serialized signed transactions leave the browser, via the fixed endpoint below. Inputs are reserved before broadcast to survive crashes or ambiguous timeouts. Explicit rejection releases the reservation; acceptance remains pending until all selected inputs are observed spent in the same block. Expected change is pending until the real output is scanned. An ambiguous broadcast timeout keeps inputs reserved; do not assume it failed. Unmined transactions have no automatic expiry or replacement in this version.
 
+## Ootle (L2) layer
+
+The same wallet controls both layers: L1 is Tari (XTM) and L2 is Ootle (TARI), selected with the layer tabs inside the one Tari wallet view. Both derive from the same CipherSeed — the L1 WASM wallet and, via `tari-cipherseed` + `@chironbuilder/ootle-sdk`, `OotleAccount.fromSeed(entropy, 0, 'mainnet')`. A switch of layer is not a switch of wallet; the existing backup file and password restore both.
+
+The L2 account is derived only inside the one-minute spend-unlock window, from the same unsealed recovery secret that enables L1 signing, and is dropped when the window closes. While locked the view shows the cached `otl_…` receive address and last known balance only. The cached identity and balance live in the device-key view record alongside the L1 scan cache; no seed material is stored outside the password seal.
+
+Sending TARI spends the stealth (private) side first — where a claimed burn lands — and otherwise the public vault side. An amount that only fits the two sides combined is refused rather than split across two transfers. Incoming Ootle activity is read from the indexer's vault events; a transaction whose fee the account's own vault paid is the account's own and stays in the local send history instead. The engine names the native resource XTR internally; the interface always shows Ootle and TARI. Fiat display reuses the XTM price, since the bridge is 1:1 in micro units.
+
+### Moving XTM to Ootle
+
+Burning XTM on L1 addresses the burn to the account's own Ootle public key and is claimable only after 785 L1 confirmations (about 26 hours) — Ootle validators follow the L1 tip at `base_layer_confirmations` (780) plus epoch rounding. The claimable proof is the base node's `/generate_burn_output_proof` for the burn output; joining it with the burn's stored claim material produces the `ClaimBurn` the Ootle indexer accepts. Claims run automatically whenever the wallet is unlocked, with retry backoff of 3, 6, 12 and 20 minutes on transient failures; a burn whose claim key is not this account's is tracked and exported but never claimed. Every claimed burn leaves a `tombstone_<commitment>` substate on Ootle, which reconciles claims that landed from another session; an indexer error is never read as "unclaimed". Broadcast uses the same reserve-before-request rules as an L1 send: a timeout keeps the inputs reserved and the burn record in `broadcast` until the chain says otherwise.
+
+Burn records live in `localStorage` under `outruna-tari-ootle-burns:<user-id>` (public claim material and proofs only — no secrets), and local Ootle activity under `outruna-tari-ootle-activity:<user-id>`. Queries go to the Ootle indexer at `https://indexer-a.ootle.tari.com` directly (CORS is open); the burn output proof comes from `https://rpc.tari.com` like every other L1 read. Both `@chironbuilder/ootle-sdk` and `tari-cipherseed` load through a dynamic import with the same 30-second timeout as the L1 WASM.
+
 ## Production proxy and CSP
 
 Configure this **exact** same-origin location. Nginx replaces the matching URI with `/json_rpc`; no caller supplies an upstream URL. Do not log request bodies or attach account cookies/authorization to upstream traffic.
@@ -60,7 +74,7 @@ The Vite development server implements the same fixed destination. Production an
 
 The build emits `dist/security-headers.conf` for Nginx and `dist/_headers` for hosts supporting that format. The generated Nginx file contains the complete security header set, including CSP, Permissions-Policy, nosniff, Referrer-Policy and HSTS. Include it once inside the HTTPS server and remove duplicate manual `add_header` security directives. Ensure locations with their own `add_header` directives include it too, because Nginx header inheritance otherwise replaces the server directives. Vite development and preview enforce the same policy (development also permits local HMR WebSockets). A generated HTML meta policy enforces the compatible subset when hosting headers are accidentally omitted; `frame-ancestors` still requires the HTTP header.
 
-The CSP allows same-origin scripts/workers, hash-pinned Telegram JavaScript, WASM compilation, explicit RPC/API connections and the required Privy/Telegram frames. Inline executable scripts, event attributes, remote workers, objects and base-URL changes are blocked. HTTPS images remain allowed for custom-token icons; inline styles support Preact/Privy and mobile layouts. Source permissions do not prevent already trusted scripts from accessing secrets or using allowed destinations. Serve `.wasm` as `application/wasm`.
+The CSP allows same-origin scripts/workers, hash-pinned Telegram JavaScript, WASM compilation, explicit RPC/API connections (including the Ootle indexer origin `https://indexer-a.ootle.tari.com`) and the required Privy/Telegram frames. Inline executable scripts, event attributes, remote workers, objects and base-URL changes are blocked. HTTPS images remain allowed for custom-token icons; inline styles support Preact/Privy and mobile layouts. Source permissions do not prevent already trusted scripts from accessing secrets or using allowed destinations. Serve `.wasm` as `application/wasm`.
 
 The Telegram script is pinned by SHA-384 SRI and CSP hash in `index.html`, fetched from `https://telegram.org/js/telegram-web-app.js?62` on 2026-09-27. An upstream change fails closed. Review the changed script before updating the pin; the query suffix is not an immutable release identifier. Privy's custom Telegram OAuth flow uses its allowed frame, not a second unpinned Telegram widget script. CAPTCHA that injects a parent-page remote script is not allowed by this policy and needs a separately reviewed integration.
 
@@ -75,23 +89,25 @@ Backup verification in Tari wallet settings is entirely local and reuses the har
 ## Verification
 
 ```sh
-npm test
-npm run build
-npm run verify
+pnpm test
+pnpm build
+pnpm verify
 ```
 
 Node 24 supports the package's WebAssembly module import; older compatible Node versions may require `NODE_OPTIONS=--experimental-wasm-modules` for tests. The repository must have its normal release signing key configured for the signed build. Do not commit private keys or generated release files.
 
-With the development server running on port 5175, run `node scripts/check-tari-browser.mjs`. It uses system Chrome (`CHROME_BIN` may override its executable) at 390×740, an isolated temporary browser profile and mocked public chain responses. It checks create, QR, address copy argument, encrypted download, remove, restore, worker scanning, balance, Max, review and local signing. Its test page refuses transaction broadcast. It never uses real funds. The test harness is outside the production HTML entry point.
+With the development server running on port 5175, run `node scripts/check-tari-browser.mjs`. It uses system Chrome (`CHROME_BIN` may override its executable) at 390×740, an isolated temporary browser profile and mocked public chain responses. It checks create, QR, address copy argument, encrypted download, remove, restore, worker scanning, balance, Max, review and local signing, then the Ootle layer: layer switch, first-unlock receive with the `otl_` QR, L2 send validation and refusal against an unfunded account, and a burn through broadcast-refusal, mocked mining and output-proof fetch. Its test page refuses transaction broadcast. It never uses real funds. The test harness is outside the production HTML entry point. `pnpm test:visual` compares the themed view captures (including the Ootle wallet, receive, bridge and history views) against `test/visual/snapshots/`.
 
 Physical Telegram/Android and iOS WebView checks, actual downloaded-file retention, physical QR scanning and a deliberately funded end-to-end Mainnet transaction still require release acceptance testing. Live Privy MFA, swaps, Gas Account and P2P require an authenticated account and their external services. Obtain an independent security review before holding material funds.
 
 ## Sources
 
 - [Tari query service](https://github.com/tari-project/tari/blob/development/base_layer/core/src/base_node/rpc/query_service.rs), protocol behavior only.
-- [Tari WASM 5.6.0-pre.7](https://www.npmjs.com/package/@chironbuilder/tari-l1-wasm/v/5.6.0-pre.7), upstream BSD-3-Clause package for signing and watch-only recovery.
+- [Tari WASM 6.0.1-pre.2](https://www.npmjs.com/package/@chironbuilder/tari-l1-wasm/v/6.0.1-pre.2), upstream BSD-3-Clause package for signing and watch-only recovery.
+- [Ootle SDK](https://www.npmjs.com/package/@chironbuilder/ootle-sdk), MIT Ootle (L2) account core: derivation, balances, transfers and burn claims.
+- [tari-cipherseed](https://www.npmjs.com/package/tari-cipherseed), BSD-3-Clause CipherSeed deciphering for the shared L1/L2 seed.
 - [noble-hashes](https://github.com/paulmillr/noble-hashes), browser-compatible scrypt.
 - [Nginx proxy_pass documentation](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_pass), URI replacement semantics.
 - [Privy CSP requirements](https://docs.privy.io/security/implementation-guide/content-security-policy), authentication frames and RPC connections.
 
-No reference wallet application code, styling, Ootle integration or application state was copied.
+No reference wallet application code, styling or application state was copied; the Ootle layer is implemented against the SDK's own contracts.

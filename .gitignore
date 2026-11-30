@@ -83,6 +83,7 @@ Thumbs.db
 
 # Legacy generated folders
 .grunt/
+.mimocode/
 .lock-wscript
 
 # Local generated trading fixtures/artifacts
@@ -94,3 +95,4 @@ vwap-*.json
 core.*
 release-private.pem
 release-private.key
+docs/ootle/

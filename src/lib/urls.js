@@ -46,6 +46,7 @@ export const api = {
 export const externalUrls = {
   turnstile: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit',
   tariRpc: 'https://rpc.tari.com',
+  tariOotleIndexer: 'https://indexer-a.ootle.tari.com',
   appOrigin: apiBase,
   github: 'https://github.com/solvetony/outruna',
   rabbyApi: 'https://api.rabby.io',

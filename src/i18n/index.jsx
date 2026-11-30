@@ -7,8 +7,10 @@ import { setupMessages } from './setup.js'
 import { faucetMessages } from './faucet.js'
 import { themeMessages } from './theme.js'
 import { tariPasswordMessages } from './tariPassword.js'
+import { tariL2Messages } from '../tari/l2/messages.js'
 import { snapshotUiMessages } from './snapshotUi.js'
 import { walletFeedbackMessages } from './walletFeedback.js'
+import { peerP2pMessages } from './peerP2p.js'
 import { getTelegramWebApp } from '../lib/telegram.js'
 
 export const LANGUAGE_OPTIONS = [
@@ -1023,10 +1025,12 @@ for (const [locale, setup] of Object.entries(setupMessages)) translations[locale
 for (const [locale, faucet] of Object.entries(faucetMessages)) translations[locale] = mergeMessages(translations[locale], { faucet })
 for (const [locale, theme] of Object.entries(themeMessages)) translations[locale] = mergeMessages(translations[locale], { theme })
 for (const [locale, tari] of Object.entries(tariPasswordMessages)) translations[locale] = mergeMessages(translations[locale], { tari })
+for (const [locale, tari] of Object.entries(tariL2Messages)) translations[locale] = mergeMessages(translations[locale], { tari })
 for (const [locale, safety] of Object.entries(transactionSafetyTranslations)) translations[locale] = mergeMessages(translations[locale], { safety })
 for (const [locale, tari] of Object.entries(backupVerificationMessages)) translations[locale] = mergeMessages(translations[locale], { tari })
 for (const [locale, tari] of Object.entries(snapshotUiMessages)) translations[locale] = mergeMessages(translations[locale], { tari })
 for (const [locale, walletFeedback] of Object.entries(walletFeedbackMessages)) translations[locale] = mergeMessages(translations[locale], { walletFeedback })
+for (const [locale, peerP2p] of Object.entries(peerP2pMessages)) translations[locale] = mergeMessages(translations[locale], { peerP2p })
 
 function mergeMessages (base, override) {
   const output = { ...base }
