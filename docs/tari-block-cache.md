@@ -55,8 +55,8 @@ cursor walks nor the presence of proof objects establishes completeness or
 independently verified finality.
 
 Build Outruna with `VITE_OOTLE_CACHE_URL` set to the public Bucket Storage URL
-for `ootle/mainnet/v1/manifest.json` and `VITE_OOTLE_CACHE_PUBLIC_KEY` set to the
-signing key's public JWK `x` value. The browser displays cache matches as pending,
+for `ootle/mainnet/v1/manifest.json`. The public signing key is pinned as
+`OOTLE_CACHE_PUBLIC_KEY` in `src/tari/faucet.js`. The browser displays cache matches as pending,
 undated previews while live vault activity loads. A live result replaces the
 preview, and previews are discarded on failure or lock. Only live entries are
 persisted. Keep the pilot provisional until receipt coverage and inclusion

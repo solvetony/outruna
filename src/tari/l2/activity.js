@@ -3,6 +3,7 @@ import { externalUrls } from '../../lib/urls.js'
 import { loadOotle } from './loader.js'
 import { decodeSubstate, decodeVaultEvent } from './codec.js'
 import { loadReceiptCache, previewReceiptActivity } from './receipt-cache.js'
+import { OOTLE_CACHE_PUBLIC_KEY } from '../faucet.js'
 
 const LIMIT = 50
 const EVENT_PAGE = 100
@@ -60,10 +61,9 @@ export async function depositsForVaults (ootle, provider, vaultIds, signal, onPr
   })
   const done = new AbortController()
   const cacheUrl = import.meta.env?.VITE_OOTLE_CACHE_URL
-  const cacheKey = import.meta.env?.VITE_OOTLE_CACHE_PUBLIC_KEY
-  if (onPreview && tariVaults.length && cacheUrl && cacheKey) {
+  if (onPreview && tariVaults.length && cacheUrl) {
     const cacheSignal = signal ? AbortSignal.any([signal, done.signal]) : done.signal
-    loadReceiptCache(cacheUrl, cacheKey, cacheSignal).then(batch => {
+    loadReceiptCache(cacheUrl, OOTLE_CACHE_PUBLIC_KEY, cacheSignal).then(batch => {
       if (!cacheSignal.aborted) onPreview(previewReceiptActivity(ootle, batch, tariVaults))
     }).catch(() => {})
   }
