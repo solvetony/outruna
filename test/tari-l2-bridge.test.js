@@ -12,7 +12,7 @@ const COMMITMENT = 'cd'.repeat(32)
 const BURN_FEATURES = '00' + '02' + '0000000000000000' + '00000000' + '01' + '02' + '20000000' + 'ab'.repeat(32) + '00' + '00'
 const PROOF = {
   block_hash: '11'.repeat(32),
-  block_height: 500,
+  block_height: 1,
   output: {
     version: 0, features: BURN_FEATURES, commitment: COMMITMENT, rangeproof_hash: '22'.repeat(32),
     script: '00', sender_offset_public_key: '33'.repeat(32),
@@ -61,7 +61,7 @@ function withFetch (routes, fn) {
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status })
 
-test('burn store round-trips, caps at 50, and computes confirmations', () => withStorage(async () => {
+test('burn store keeps unresolved claims beyond the history limit', () => withStorage(async () => {
   const userId = `store-${crypto.randomUUID()}`
   assert.deepEqual(readBurns(userId), [])
   let list = upsertBurn(userId, fixture({ id: 'a' }))
@@ -70,7 +70,7 @@ test('burn store round-trips, caps at 50, and computes confirmations', () => wit
   assert.equal(list.length, 1)
   assert.equal(list[0].status, 'claimed')
   for (let i = 0; i < 60; i++) upsertBurn(userId, fixture({ id: `b${i}` }))
-  assert.equal(readBurns(userId).length, 50)
+  assert.equal(readBurns(userId).length, 60)
   assert.equal(burnConfirmations({ minedHeight: 10 }, 794), 785)
   assert.equal(burnConfirmations({ minedHeight: null }, 10), null)
   assert.equal(isOurs({ claimPublicKeyHex: 'ab' }, 'ab'), true)
@@ -78,6 +78,11 @@ test('burn store round-trips, caps at 50, and computes confirmations', () => wit
   assert.equal(claimRetryDelayMs(1), CLAIM_RETRY_MS)
   assert.equal(claimRetryDelayMs(3), CLAIM_RETRY_MS * 4)
   assert.equal(claimRetryDelayMs(10), CLAIM_RETRY_MAX_MS)
+}))
+
+test('burn persistence fails closed when browser storage rejects the write', () => withStorage(async () => {
+  globalThis.localStorage.setItem = () => { throw new Error('quota') }
+  assert.throws(() => upsertBurn('quota', fixture()), /tari.storageUnavailable/)
 }))
 
 test('claim eligibility and failure marking', () => {
@@ -140,11 +145,12 @@ test('bridge tick: spent inputs mine the burn, proof fetch fills in, claims need
     assert.ok(list[0].lastError, 'proof error recorded')
   })
 
-  await withFetch([['/generate_burn_output_proof', () => json({ proof: PROOF })]], async () => {
+  const laterProof = { ...PROOF, block_height: 500 }
+  await withFetch([['/generate_burn_output_proof', () => json({ proof: laterProof })]], async () => {
     const list = await tickBridge({ userId, utxos: [utxo], tipHeight: 784, account: null, publicKeyHex: PARTS.claimPublicKeyHex })
-    assert.deepEqual(list[0].outputProof, PROOF)
+    assert.deepEqual(list[0].outputProof, laterProof)
     assert.equal(list[0].status, 'mined', 'still under claim depth')
-    assert.equal(burnConfirmations(list[0], 784), 743)
+    assert.equal(burnConfirmations(list[0], 784), 285)
   })
 }))
 
@@ -154,6 +160,12 @@ test('bridge tick claims at depth and records the result', () => withStorage(asy
   const calls = []
   const account = { claimBurn: async (proof) => { calls.push(proof); return { transactionId: 'ctx1', claimedAmount: 999n, fee: 1n } } }
   await withFetch([['/substates/tombstone_', () => json({}, 404)]], async () => {
+    const locked = await tickBridge({
+      userId, utxos: [], tipHeight: CLAIM_MIN_CONFIRMATIONS, account,
+      publicKeyHex: PARTS.claimPublicKeyHex, canClaim: () => false
+    })
+    assert.equal(locked[0].status, 'mined')
+    assert.equal(calls.length, 0)
     const list = await tickBridge({
       userId, utxos: [], tipHeight: CLAIM_MIN_CONFIRMATIONS, account,
       publicKeyHex: PARTS.claimPublicKeyHex

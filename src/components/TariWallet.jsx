@@ -515,7 +515,7 @@ function L2Bridge ({ state, onClose, errorText }) {
         <Row label={t('tari.bridgeConfirmations')}>{Math.max(0, state.tipHeight - record.minedHeight + 1)} / {CLAIM_MIN_CONFIRMATIONS}</Row>}
       {record.claim && <Row label={t('tari.bridgeStatusClaimed')}>{formatMicro(record.claim.claimedAmount)} {t('tari.ootleSymbol')}</Row>}
       {record.claimedElsewhere && record.claimedMicro != null && <Row label={t('tari.bridgeStatusClaimed')}>{formatMicro(record.claimedMicro)} {t('tari.ootleSymbol')}</Row>}
-      {record.lastError && <p role='alert' className='swap-error'>{record.lastError}</p>}
+      {record.lastError && <p role='alert' className='swap-error'>{errorText({ message: record.lastError })}</p>}
       {state.unlocked && record.status === 'mined' && record.outputProof && record.nextAttemptAt &&
         <button className='wallet-button wallet-button--secondary' disabled={busy} onClick={() => action(() => state.manager.current.claimL2Burn(record.id))}>{t('tari.bridgeClaimNow')}</button>}
     </article>)}</>

@@ -202,7 +202,8 @@ export class TariWallet {
       try {
         this.l2Burns = await tickBridge({
           userId: this.userId, utxos: this.data.utxos, tipHeight: this.tipHeight,
-          account: this.l2Account, publicKeyHex: this.data.ootle?.publicKeyHex, signal: this.life.signal
+          account: this.l2Account, publicKeyHex: this.data.ootle?.publicKeyHex, signal: this.life.signal,
+          canClaim: account => this.l2Account === account && Date.now() < this.spendExpiresAt
         })
         if (this.l2Account) {
           const balances = await fetchL2Balances(this.l2Account)
@@ -315,6 +316,7 @@ export class TariWallet {
   async materializeL2 (backupHex) {
     try {
       const id = await deriveL2Identity(backupHex)
+      if (!this.spendWallet || this.life.signal.aborted) return
       this.l2Account = id.account
       this.l2Error = null
       const cached = this.data.ootle
@@ -357,9 +359,9 @@ export class TariWallet {
       if (signal.aborted || this.life.signal.aborted) { wallet.free(); signal.throwIfAborted(); this.check() }
       this.spendWallet = wallet
       this.rebuild()
-      await this.materializeL2(wallet.getBackupHex())
       this.spendExpiresAt = Date.now() + 60000
       this.spendTimer = setTimeout(() => this.lockSpend(), 60000)
+      await this.materializeL2(wallet.getBackupHex())
       this.emit()
     })
   }
@@ -525,9 +527,12 @@ export class TariWallet {
     return this.exclusive(async () => {
       if (this.needsPassword) throw new Error('tari.lockRequired')
       if (!this.l2Account || Date.now() >= this.spendExpiresAt) { this.lockSpend(); throw new Error('tari.lockExpired') }
-      clearTimeout(this.spendTimer)
       try {
-        const result = await sendTari(this.l2Account, review.recipient, review.amountMicro)
+        const account = this.l2Account
+        const result = await sendTari(account, review.recipient, review.amountMicro, () => {
+          this.check()
+          if (this.l2Account !== account || Date.now() >= this.spendExpiresAt) throw new Error('tari.lockExpired')
+        })
         this.l2Activity = recordL2Activity(this.userId, {
           kind: 'send', direction: 'out', status: 'pending', amountMicro: review.amountMicro.toString(),
           recipient: review.recipient, txId: result.transactionId, source: result.source

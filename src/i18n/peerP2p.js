@@ -101,6 +101,7 @@ export const peerP2pMessages = {
       invalidAmount: 'Enter a valid amount.',
       enrollmentRequired: 'This platform needs a verified payment account on Peer first. Complete one-time verification in the Peer app or with the PeerAuth extension, then retry.',
       intentMissing: 'Could not read the order from the transaction.',
+      invalidQuote: 'The order does not match the selected offer. Search again for fresh offers.',
       quoteExpired: 'This offer expired. Search again for fresh offers.'
     }
   },
@@ -200,6 +201,7 @@ export const peerP2pMessages = {
       invalidAmount: 'Gib einen gültigen Betrag ein.',
       enrollmentRequired: 'Diese Plattform erfordert zuerst ein verifiziertes Zahlungskonto bei Peer. Schließe die einmalige Verifizierung in der Peer-App oder mit der PeerAuth-Erweiterung ab und versuche es erneut.',
       intentMissing: 'Der Auftrag konnte nicht aus der Transaktion gelesen werden.',
+      invalidQuote: 'Die Bestellung entspricht nicht dem ausgewählten Angebot. Suche erneut nach Angeboten.',
       quoteExpired: 'Dieses Angebot ist abgelaufen. Suche erneut nach aktuellen Angeboten.'
     }
   },
@@ -299,6 +301,7 @@ export const peerP2pMessages = {
       invalidAmount: 'Introduce un importe válido.',
       enrollmentRequired: 'Esta plataforma requiere primero una cuenta de pago verificada en Peer. Completa la verificación única en la app de Peer o con la extensión PeerAuth y reintenta.',
       intentMissing: 'No se pudo leer el pedido desde la transacción.',
+      invalidQuote: 'El pedido no coincide con la oferta seleccionada. Busca nuevas ofertas.',
       quoteExpired: 'Esta oferta ha caducado. Busca de nuevo ofertas actualizadas.'
     }
   },
@@ -398,6 +401,7 @@ export const peerP2pMessages = {
       invalidAmount: '请输入有效金额。',
       enrollmentRequired: '该平台需要先在 Peer 完成付款账户验证。请在 Peer 应用或 PeerAuth 扩展中完成一次性验证后重试。',
       intentMissing: '无法从交易中读取订单。',
+      invalidQuote: '订单与所选报价不符。请重新搜索报价。',
       quoteExpired: '该报价已过期。请重新搜索最新报价。'
     }
   },
@@ -497,6 +501,7 @@ export const peerP2pMessages = {
       invalidAmount: 'একটি বৈধ পরিমাণ লিখুন।',
       enrollmentRequired: 'এই প্ল্যাটফর্মের জন্য প্রথমে Peer-এ একটি যাচাইকৃত পেমেন্ট অ্যাকাউন্ট প্রয়োজন। Peer অ্যাপ বা PeerAuth এক্সটেনশনে একবার যাচাই শেষ করে আবার চেষ্টা করুন।',
       intentMissing: 'লেনদেন থেকে অর্ডার পড়া যায়নি।',
+      invalidQuote: 'অর্ডারটি নির্বাচিত অফারের সঙ্গে মেলে না। নতুন অফার খুঁজুন।',
       quoteExpired: 'এই অফারের মেয়াদ শেষ। নতুন অফারের জন্য আবার খুঁজুন।'
     }
   },
@@ -596,6 +601,7 @@ export const peerP2pMessages = {
       invalidAmount: 'एक मान्य राशि दर्ज करें।',
       enrollmentRequired: 'इस प्लेटफ़ॉर्म के लिए पहले Peer पर एक सत्यापित भुगतान खाता चाहिए। Peer ऐप या PeerAuth एक्सटेंशन में एक बार सत्यापन पूरा करके फिर कोशिश करें।',
       intentMissing: 'लेन-देन से ऑर्डर पढ़ा नहीं जा सका।',
+      invalidQuote: 'ऑर्डर चुने गए ऑफ़र से मेल नहीं खाता। नए ऑफ़र खोजें।',
       quoteExpired: 'यह ऑफ़र समाप्त हो गया। नए ऑफ़र के लिए फिर से खोजें।'
     }
   },
@@ -695,6 +701,7 @@ export const peerP2pMessages = {
       invalidAmount: 'Введите корректную сумму.',
       enrollmentRequired: 'Для этой системы сначала нужно подтверждённый платёжный аккаунт в Peer. Пройдите разовую проверку в приложении Peer или через расширение PeerAuth и повторите.',
       intentMissing: 'Не удалось прочитать заявку из транзакции.',
+      invalidQuote: 'Заказ не соответствует выбранному предложению. Найдите новые предложения.',
       quoteExpired: 'Это предложение истекло. Поищите заново, чтобы увидеть актуальные.'
     }
   }

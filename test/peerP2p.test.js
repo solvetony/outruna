@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { peerP2pMessages } from '../src/i18n/peerP2p.js'
 import {
   buildBuyQuoteRequest,
   buildPeerAuthMessage,
@@ -7,6 +8,8 @@ import {
   mapAutoReleaseOffers,
   peerErrorKey,
   peerApiFetch,
+  validatePeerBuyTerms,
+  validatePeerBuyContracts,
   toSdkReceipt
 } from '../src/lib/peerP2p.js'
 import {
@@ -20,6 +23,24 @@ import {
 
 const EMPTY_BODY_SHA256 = 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855'
 const WALLET = '0xAbCdEf0000000000000000000000000000000001'
+
+test('all Peer locales define the same message keys', () => {
+  const keys = (messages, prefix = '') => Object.entries(messages).flatMap(([key, value]) =>
+    typeof value === 'string' ? [prefix + key] : keys(value, prefix + key + '.')
+  ).sort()
+  assert.equal(Object.keys(peerP2pMessages).length, 7)
+  for (const [locale, messages] of Object.entries(peerP2pMessages)) {
+    assert.deepEqual(keys(messages), keys(peerP2pMessages.en), locale)
+  }
+})
+
+test('Peer signing response cannot replace reviewed terms or route funds to an unknown contract', async () => {
+  const request = { toAddress: WALLET, amount: '100', depositId: '2', conversionRate: '3', fiatCurrency: 'USD' }
+  assert.doesNotThrow(() => validatePeerBuyTerms({ recipientAddress: WALLET.toLowerCase(), amount: 100 }, request))
+  assert.throws(() => validatePeerBuyTerms({ recipientAddress: '0x1' }, request), /invalidQuote/)
+  assert.throws(() => validatePeerBuyTerms({ amount: '101' }, request), /invalidQuote/)
+  await assert.rejects(validatePeerBuyContracts({}, { to: WALLET, value: '0x0' }), /invalidQuote/)
+})
 
 test('wallet-signature message matches the documented Peer format', async () => {
   const message = await buildPeerAuthMessage({

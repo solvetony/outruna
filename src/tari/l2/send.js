@@ -29,11 +29,12 @@ export function chooseL2Source (balances, amountMicro) {
   throw new Error('tari.l2SplitBalance')
 }
 
-export async function sendTari (account, recipient, amountMicro) {
+export async function sendTari (account, recipient, amountMicro, assertUnlocked = () => {}) {
   const address = await validateL2Recipient(recipient)
   const amount = BigInt(amountMicro)
   const balances = await fetchL2Balances(account)
   const source = chooseL2Source(balances, amount)
+  assertUnlocked()
   const result = source === 'private'
     ? await account.sendPrivately(TARI_RESOURCE_ADDRESS, address, amount)
     : await account.send(address, TARI_RESOURCE_ADDRESS, amount)

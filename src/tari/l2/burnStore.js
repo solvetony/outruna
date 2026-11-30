@@ -15,8 +15,16 @@ export function readBurns (userId) {
 export function upsertBurn (userId, record) {
   const list = readBurns(userId)
   const index = list.findIndex((r) => r.id === record.id)
-  const next = index === -1 ? [record, ...list].slice(0, LIMIT) : list.map((r, i) => (i === index ? record : r))
-  try { localStorage.setItem(key(userId), JSON.stringify(next)) } catch {}
+  const next = index === -1 ? [record, ...list] : list.map((r, i) => (i === index ? record : r))
+  if (next.length > LIMIT) {
+    const removable = next.findLastIndex(r => r.status === 'claimed' || r.status === 'external')
+    if (removable !== -1) next.splice(removable, 1)
+  }
+  try {
+    localStorage.setItem(key(userId), JSON.stringify(next))
+  } catch {
+    throw new Error('tari.storageUnavailable')
+  }
   return next
 }
 
@@ -26,7 +34,8 @@ export function isOurs (record, publicKeyHex) {
 
 export function burnConfirmations (record, tipHeight) {
   if (record.minedHeight == null || tipHeight == null) return null
-  return Math.max(0, tipHeight - record.minedHeight + 1)
+  const height = Math.max(record.minedHeight, record.outputProof?.block_height ?? 0)
+  return Math.max(0, tipHeight - height + 1)
 }
 
 export function claimEligible (record, tipHeight, publicKeyHex, now = Date.now()) {

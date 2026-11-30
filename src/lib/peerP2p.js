@@ -72,6 +72,7 @@ const PEER_ERROR_KEYS = {
 
 export function peerErrorKey (error) {
   if (!error) return 'peerP2p.errors.unknown'
+  if (error.message === 'peerP2p.errors.invalidQuote') return 'peerP2p.errors.invalidQuote'
   const code = error.code || error.errorCode || ''
   if (PEER_ERROR_KEYS[code]) return PEER_ERROR_KEYS[code]
   if (error.name === 'UserRejectedError' || /user (rejected|denied)/i.test(String(error.message))) {
@@ -279,6 +280,16 @@ export async function quoteBuy (input) {
 
 // Low-level protocol client for prepared (unsigned) buy-side writes. The app
 // signs and sends every transaction through its own review pipeline.
+export function validatePeerBuyTerms (gating, request) {
+  const matches = (actual, expected) => actual == null || String(actual).toLowerCase() === String(expected).toLowerCase()
+  if (!gating || !matches(gating.recipientAddress, request.toAddress) ||
+    !matches(gating.fiatCurrency, request.fiatCurrency) ||
+    ['depositId', 'amount', 'conversionRate'].some(key => !matches(gating[key], request[key])) ||
+    (gating.referralFees && (!Array.isArray(gating.referralFees) || gating.referralFees.length))) {
+    throw new Error('peerP2p.errors.invalidQuote')
+  }
+}
+
 export async function loadProtocolClient (signer) {
   const { Zkp2pClient } = await loadPeerSdk()
   return new Zkp2pClient({
@@ -286,6 +297,16 @@ export async function loadProtocolClient (signer) {
     chainId: PEER_BASE_CHAIN_ID,
     baseApiUrl: PEER_API_BASE
   })
+}
+
+export async function validatePeerBuyContracts (gating, transaction) {
+  const { getContracts } = await loadPeerSdk()
+  const addresses = getContracts(PEER_BASE_CHAIN_ID, PEER_ENVIRONMENT).addresses
+  const includes = (allowed, value) => typeof value === 'string' &&
+    allowed.some(address => address?.toLowerCase() === value.toLowerCase())
+  if (!includes([addresses.orchestratorV4, addresses.orchestratorV3, addresses.orchestrator], transaction.to) ||
+    (gating.escrowAddress != null && !includes([addresses.escrow, addresses.escrowV2, ...(addresses.escrowAddresses || [])], gating.escrowAddress)) ||
+    BigInt(transaction.value ?? 0) !== 0n) throw new Error('peerP2p.errors.invalidQuote')
 }
 
 // Decodes the IntentSignaled event from a signalIntent receipt (V3 and V4).

@@ -6,11 +6,12 @@ import { isRetryableClaimError, CLAIM_MIN_CONFIRMATIONS } from './constants.js'
 // Advances every burn record one step: mined detection (local, from spent inputs), output-proof
 // fetch (once), claim attempts (only while the spend-unlock window is open), and tombstone
 // reconciliation (a claim landed from another session). Returns the persisted list.
-export async function tickBridge ({ userId, utxos, tipHeight, account, publicKeyHex, signal }) {
+export async function tickBridge ({ userId, utxos, tipHeight, account, publicKeyHex, signal, canClaim }) {
   let list = readBurns(userId)
   if (!list.length) return list
   for (const record of list) {
-    const updated = await advanceBurn(record, { userId, utxos, tipHeight, account, publicKeyHex, signal })
+    signal?.throwIfAborted()
+    const updated = await advanceBurn(record, { userId, utxos, tipHeight, account, publicKeyHex, signal, canClaim })
     if (updated !== record) list = upsertBurn(userId, updated)
   }
   return list
@@ -72,9 +73,15 @@ async function advanceBurn (record, ctx) {
 
 async function claimBurnRecord (record, ctx) {
   const claiming = { ...record, status: 'claiming' }
+  let proof
+  try {
+    proof = await claimProofFor(claiming)
+  } catch (e) {
+    return markClaimFailure(record, e.message, isRetryableClaimError(e.message))
+  }
+  if (ctx.signal?.aborted || (ctx.canClaim && !ctx.canClaim(ctx.account))) return record
   upsertBurn(ctx.userId, claiming)
   try {
-    const proof = await claimProofFor(claiming)
     const result = await ctx.account.claimBurn(proof)
     return {
       ...claiming,

@@ -24,6 +24,8 @@ import {
   prepareSellWithdraw,
   quoteBuy,
   signBuyIntent,
+  validatePeerBuyTerms,
+  validatePeerBuyContracts,
   getBuyPayment,
   watchSellOrder
 } from '../lib/peerP2p.js'
@@ -470,13 +472,14 @@ export function PeerP2P ({
         }
         throw cause
       }
+      validatePeerBuyTerms(gating, signRequest)
       const client = await loadProtocolClient(signer)
       const prepared = await client.signalIntent.prepare({
         processorName: signRequest.processorName,
         payeeDetails: signRequest.payeeDetails,
         depositId: BigInt(gating.depositId ?? intent.depositId),
         amount: BigInt(gating.amount ?? signRequest.amount),
-        toAddress: gating.recipientAddress || signRequest.toAddress,
+        toAddress: signRequest.toAddress,
         fiatCurrencyCode: gating.fiatCurrency || signRequest.fiatCurrency,
         conversionRate: BigInt(gating.conversionRate ?? signRequest.conversionRate),
         referralFees: gating.referralFees || [],
@@ -486,6 +489,7 @@ export function PeerP2P ({
         signatureExpiration: BigInt(gating.signatureExpiration),
         payerCommitment: gating.payerCommitment
       })
+      await validatePeerBuyContracts(gating, prepared)
       setMessage('peerP2p.status.signaling')
       const txHash = await sendTransaction({
         from: walletAddress,
