@@ -21,6 +21,12 @@ window.tariFixture = { fail: false, price: new URLSearchParams(location.search).
 window.fetch = async (url, init) => {
   const u = new URL(url, location.origin)
   if (u.pathname === '/rpc/tari/mainnet/json_rpc') throw new Error('Browser check forbids broadcasting')
+  if (u.hostname === 'indexer-a.ootle.tari.com') {
+    if (u.pathname === '/identity') return Response.json({})
+    if (u.pathname === '/transactions/events') return Response.json({ events: [] })
+    if (u.pathname === '/transactions/recent') return Response.json({ transactions: [] })
+    return new Response('Not found', { status: 404 })
+  }
   if (u.hostname !== 'rpc.tari.com') {
     if (String(url).includes('coingecko')) return Response.json(window.tariFixture.price ? [{ id: 'minotari', current_price: 0.1 }] : [])
     return original(url, init)
@@ -31,6 +37,7 @@ window.fetch = async (url, init) => {
     '/get_tip_info': { metadata: { best_block_height: 353163, best_block_hash: hash, pruned_height: 0, timestamp }, is_synced: true },
     '/get_height_at_time': 353163,
     '/get_header_by_height': { hash: [...bytes(hash)], prev_hash: [...bytes(hash)], height: Number(u.searchParams.get('height')), timestamp },
+    '/generate_burn_output_proof': { proof: { output: { commitment: '34'.repeat(32) } } },
     '/sync_utxos_by_block': { blocks: [{ header_hash: b64(hash), height: 353163, mined_timestamp: timestamp, inputs: [], outputs: outputs.map((o) => ({
       output_hash: b64(o.projection.outputHashHex), commitment: b64(o.raw.commitment), encrypted_data: b64(o.raw.encrypted_data.data), sender_offset_public_key: b64(o.raw.sender_offset_public_key)
     })) }], next_header_to_scan: '' },
@@ -75,6 +82,40 @@ function Harness () {
       await state.manager.current.refresh()
     },
     async refresh () { await state.manager.current.refresh() },
+    forgetL2 () {
+      const manager = state.manager.current
+      manager.data.ootle = null
+      manager.l2Activity = []
+      manager.l2Burns = []
+      manager.emit()
+    },
+    lock () { state.manager.current.lockSpend() },
+    setL2Balance (micro) {
+      const manager = state.manager.current
+      manager.data.ootle = { ...(manager.data.ootle || {}), address: manager.data.ootle?.address || 'otl_1fixture', publicKeyHex: manager.data.ootle?.publicKeyHex || '11'.repeat(32), componentAddress: manager.data.ootle?.componentAddress || 'component_fixture', cachedTotalMicro: String(micro), cachedPrivateMicro: '0', cachedDivisibility: 6, cachedAt: Date.now() }
+      manager.emit()
+    },
+    l2 () {
+      return {
+        address: state.l2?.address || '',
+        unlocked: !!state.l2?.unlocked,
+        totalMicro: state.l2?.totalMicro ?? null,
+        burns: (state.l2?.burns || []).map((b) => ({ id: b.id, status: b.status, hasProof: !!b.outputProof }))
+      }
+    },
+    async mineBurn () {
+      const manager = state.manager.current
+      const burn = (manager.l2Burns || []).find((b) => b.status === 'broadcast')
+      if (!burn) throw new Error('no broadcast burn to mine')
+      for (const commitment of burn.inputCommitments) {
+        const utxo = manager.data.utxos.find((u) => u.commitmentHex === commitment)
+        if (utxo) utxo.spentHeight = 353163
+      }
+      manager.tipHeight = 353163
+      await manager.refreshL2()
+      await manager.refreshL2()
+      return (manager.l2Burns.find((b) => b.id === burn.id) || {}).status
+    },
     async createBackup (password) {
       const { createWallet } = await import('../src/tari/wallet.js')
       const { exportBackup } = await import('../src/tari/backup.js')
@@ -84,6 +125,12 @@ function Harness () {
     async historyFixture () {
       const manager = state.manager.current
       manager.data.history = [{ id: 'visual-incoming', direction: 'in', status: 'confirmed', amountMicro: '1000000', feeMicro: '0', createdAt: Date.now() }]
+      manager.emit()
+    },
+    async l2Fixture (burns, activity) {
+      const manager = state.manager.current
+      if (burns) manager.l2Burns = burns
+      if (activity) manager.l2Activity = activity
       manager.emit()
     },
     async signOnly () {

@@ -247,6 +247,31 @@ test('Tari views, themes, backup dialogs and transaction review', async ({ page,
   if (await page.locator('.risk-modal-body').evaluate(body => body.scrollHeight > body.clientHeight + 2)) await expect(page.locator('.risk-scroll-note')).toBeVisible()
   await capture(page, info, 'unlimited-approval-review')
   await page.getByRole('button', { name: 'Go back', exact: true }).click()
+  await page.evaluate(() => window.tariCheck.setL2Balance('2500000'))
+  for (const theme of ['light', 'dark', 'eink']) {
+    await page.evaluate(theme => import('/src/lib/theme.js').then(module => module.setThemePreference(theme)), theme)
+    await expect(page.locator('html')).toHaveAttribute('data-theme', theme)
+    await page.locator('.tari-layer-tabs button:nth-child(2)').click()
+    await expect(page.locator('.tari-layer-tabs button:nth-child(2)')).toHaveClass(/active/)
+    await capture(page, info, `tari-ootle-wallet-${theme}`)
+    if (theme === 'light') {
+      await page.getByRole('button', { name: 'Deposit', exact: true }).click()
+      await expect(page.locator('.deposit-qr-image svg')).toBeVisible()
+      await capture(page, info, 'tari-ootle-receive')
+      await page.getByRole('button', { name: 'Close', exact: true }).click()
+      await page.locator('.tari-layer-tabs button:nth-child(1)').click()
+      await page.getByRole('button', { name: 'Move to Ootle', exact: true }).click()
+      await expect(page.locator('.deposit-safety-note')).toBeVisible()
+      await capture(page, info, 'tari-ootle-bridge')
+      await page.getByRole('button', { name: 'Close', exact: true }).click()
+      await page.locator('.tari-layer-tabs button:nth-child(2)').click()
+      await page.getByRole('button', { name: 'History', exact: true }).click()
+      await capture(page, info, 'tari-ootle-history')
+      await page.getByRole('button', { name: 'Close', exact: true }).click()
+    }
+    await page.locator('.tari-layer-tabs button:nth-child(1)').click()
+  }
+  await page.evaluate(() => import('/src/lib/theme.js').then(module => module.setThemePreference('light')))
   expect(errors).toEqual([])
 })
 

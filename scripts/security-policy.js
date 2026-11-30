@@ -7,7 +7,7 @@ export function securityHeaders (html, development = false) {
     hashes.push(`'sha384-${createHash('sha384').update(content).digest('base64')}'`)
   }
   const connections = [...new Set([
-    externalUrls.appOrigin, externalUrls.tariRpc, externalUrls.rabbyApi, new URL(externalUrls.coinGeckoApi).origin, 'https://challenges.cloudflare.com',
+    externalUrls.appOrigin, externalUrls.tariRpc, externalUrls.tariOotleIndexer, externalUrls.rabbyApi, new URL(externalUrls.coinGeckoApi).origin, 'https://challenges.cloudflare.com',
     new URL(externalUrls.coinGeckoCorsProxy).origin, ...Object.values(externalUrls.rpc).flat().map((url) => new URL(url).origin),
     'https://auth.privy.io', 'https://*.rpc.privy.systems', 'https://explorer-api.walletconnect.com',
     'wss://relay.walletconnect.com', 'wss://relay.walletconnect.org', 'wss://www.walletlink.org',

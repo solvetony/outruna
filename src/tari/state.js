@@ -8,8 +8,15 @@ import { parseAmount } from './amount.js'
 import { normalizeAddress } from './address.js'
 import { maximum, selectInputs, spendable } from './inputs.js'
 import { signTransaction } from './transaction.js'
+import { deriveL2Identity } from './l2/identity.js'
+import { fetchL2Balances } from './l2/balances.js'
+import { validateL2Recipient, sendTari } from './l2/send.js'
+import { readL2Activity, recordL2Activity, fetchL2Deposits, mergeL2Activity } from './l2/activity.js'
+import { buildBurn } from './l2/burn.js'
+import { tickBridge } from './l2/bridge.js'
+import { readBurns, upsertBurn } from './l2/burnStore.js'
 
-const empty = () => ({ address: '', birthdayMs: null, backupExportedAt: null, lastSafeScannedHeight: null, headers: {}, utxos: [], history: [] })
+const empty = () => ({ address: '', birthdayMs: null, backupExportedAt: null, lastSafeScannedHeight: null, headers: {}, utxos: [], history: [], ootle: null })
 
 export class TariWallet {
   constructor (userId, notify = () => {}) {
@@ -27,6 +34,10 @@ export class TariWallet {
     this.error = null
     this.syncError = null
     this.revision = null
+    this.l2Account = null
+    this.l2Error = null
+    this.l2Activity = readL2Activity(userId)
+    this.l2Burns = readBurns(userId)
     this.lifecycle = 'active'
     this.activeOperations = new Set()
     this.hide = () => { if (globalThis.document?.hidden) this.lockSpend() }
@@ -46,9 +57,13 @@ export class TariWallet {
     const totalMicro = totalMined + pendingMicro
     if (this.known || (!this.syncing && this.wallet && this.data.lastSafeScannedHeight != null && this.previousTotalMicro == null)) this.previousTotalMicro = totalMicro
     const displayKnown = this.known || (this.syncing && this.previousTotalMicro != null)
+    const ootle = this.data.ootle || null
     this.notify({ ...this.data, initialized: !!this.wallet, needsPassword: !!this.wallet && this.needsPassword, unlocked: !!this.spendWallet && Date.now() < this.spendExpiresAt,
       spendExpiresAt: this.spendExpiresAt || null, ready: !this.busy, busy: this.busy, persisted: this.persisted,
       syncing: this.syncing, syncError: this.syncError, error: this.error, known: this.known, displayKnown, displayTotalMicro: displayKnown && this.syncing ? this.previousTotalMicro : totalMicro, tipHeight: this.tipHeight,
+      l2: { address: ootle?.address || '', publicKeyHex: ootle?.publicKeyHex || '', componentAddress: ootle?.componentAddress || '', unlocked: !!this.l2Account, error: this.l2Error,
+        totalMicro: ootle?.cachedTotalMicro ?? null, privateMicro: ootle?.cachedPrivateMicro ?? null, cachedAt: ootle?.cachedAt ?? null, divisibility: ootle?.cachedDivisibility ?? 6,
+        activity: this.l2Activity, burns: this.l2Burns },
       availableMicro, totalMicro, pendingMicro, lockedMicro: totalMined - availableMicro })
   }
 
@@ -68,10 +83,11 @@ export class TariWallet {
   async lock () {
     if (this.unlock || !globalThis.navigator?.locks) return
     await new Promise((resolve, reject) => {
-      navigator.locks.request(`outruna-tari:${this.userId}`, { ifAvailable: true }, async (lock) => {
+      this.lockRequest = navigator.locks.request(`outruna-tari:${this.userId}`, { ifAvailable: true }, async (lock) => {
         if (!lock) { reject(new Error('tari.otherTab')); return }
         await new Promise((release) => { this.unlock = release; resolve() })
-      }).catch(reject)
+      })
+      this.lockRequest.catch(reject)
     })
     if (this.life.signal.aborted) { this.unlock?.(); this.check() }
   }
@@ -106,7 +122,7 @@ export class TariWallet {
         } else this.wallet = saved.wallet
         this.needsPassword = saved.legacy
         this.sealedSpend = saved.sealedSpend
-        this.data = saved.metadata
+        this.data = { ...empty(), ...saved.metadata }
         if (this.data.lastSafeScannedHeight != null) {
           this.previousTotalMicro = this.data.utxos.filter((u) => !u.spentHeight && !u.reserved).reduce((sum, u) => sum + BigInt(u.valueMicro), 0n)
         }
@@ -176,7 +192,44 @@ export class TariWallet {
   refresh () {
     if (!this.wallet || this.scanning || this.busy || this.life.signal.aborted) return this.scanning
     this.scanning = this.runScan().finally(() => { this.scanning = null })
+    this.refreshL2()
     return this.scanning
+  }
+
+  refreshL2 () {
+    if (this.l2Refresh) return this.l2Refresh
+    this.l2Refresh = (async () => {
+      try {
+        this.l2Burns = await tickBridge({
+          userId: this.userId, utxos: this.data.utxos, tipHeight: this.tipHeight,
+          account: this.l2Account, publicKeyHex: this.data.ootle?.publicKeyHex, signal: this.life.signal
+        })
+        if (this.l2Account) {
+          const balances = await fetchL2Balances(this.l2Account)
+          if (!this.life.signal.aborted) {
+            this.data.ootle = {
+              ...(this.data.ootle || {}),
+              cachedTotalMicro: String(balances.totalMicro),
+              cachedPrivateMicro: String(balances.privateMicro),
+              cachedDivisibility: balances.divisibility,
+              cachedAt: Date.now()
+            }
+            this.l2Error = null
+            if (!this.needsPassword && this.wallet) {
+              try { await this.persist() } catch { /* display cache only */ }
+            }
+          }
+          const deposits = await fetchL2Deposits(this.l2Account, this.data.ootle?.componentAddress, this.life.signal)
+          if (!this.life.signal.aborted) this.l2Activity = mergeL2Activity(this.userId, deposits)
+        }
+      } catch (e) {
+        if (!this.life.signal.aborted) this.l2Error = e.message
+      } finally {
+        this.l2Refresh = null
+        this.emit()
+      }
+    })()
+    return this.l2Refresh
   }
 
   async runScan () {
@@ -255,6 +308,27 @@ export class TariWallet {
     this.handles.clear()
     this.spendWallet?.free()
     this.spendWallet = null
+    this.l2Account = null
+    this.emit()
+  }
+
+  async materializeL2 (backupHex) {
+    try {
+      const id = await deriveL2Identity(backupHex)
+      this.l2Account = id.account
+      this.l2Error = null
+      const cached = this.data.ootle
+      if (!cached || cached.address !== id.address || cached.publicKeyHex !== id.publicKeyHex || cached.componentAddress !== id.componentAddress) {
+        this.data.ootle = { ...(cached || {}), address: id.address, publicKeyHex: id.publicKeyHex, componentAddress: id.componentAddress }
+        if (!this.needsPassword && this.wallet) {
+          try { await this.persist() } catch { /* cache-only; unlock stays successful */ }
+        }
+      }
+      this.refreshL2()
+    } catch (e) {
+      this.l2Account = null
+      this.l2Error = e.message
+    }
     this.emit()
   }
 
@@ -283,6 +357,7 @@ export class TariWallet {
       if (signal.aborted || this.life.signal.aborted) { wallet.free(); signal.throwIfAborted(); this.check() }
       this.spendWallet = wallet
       this.rebuild()
+      await this.materializeL2(wallet.getBackupHex())
       this.spendExpiresAt = Date.now() + 60000
       this.spendTimer = setTimeout(() => this.lockSpend(), 60000)
       this.emit()
@@ -438,6 +513,101 @@ export class TariWallet {
     })
   }
 
+  async prepareL2 (recipient, amount) {
+    const address = await validateL2Recipient(recipient)
+    const amountMicro = parseAmount(amount)
+    const cached = this.data.ootle
+    if (cached?.cachedTotalMicro != null && amountMicro > BigInt(cached.cachedTotalMicro)) throw new Error('tari.l2Insufficient')
+    return { recipient: address, amountMicro }
+  }
+
+  async sendL2 (review) {
+    return this.exclusive(async () => {
+      if (this.needsPassword) throw new Error('tari.lockRequired')
+      if (!this.l2Account || Date.now() >= this.spendExpiresAt) { this.lockSpend(); throw new Error('tari.lockExpired') }
+      clearTimeout(this.spendTimer)
+      try {
+        const result = await sendTari(this.l2Account, review.recipient, review.amountMicro)
+        this.l2Activity = recordL2Activity(this.userId, {
+          kind: 'send', direction: 'out', status: 'pending', amountMicro: review.amountMicro.toString(),
+          recipient: review.recipient, txId: result.transactionId, source: result.source
+        })
+        this.refreshL2()
+        return result
+      } finally {
+        this.lockSpend()
+      }
+    })
+  }
+
+  async prepareBurn (amount) {
+    if (!this.known || this.syncing || this.syncError) throw new Error('tari.syncRequired')
+    const claimPublicKeyHex = this.data.ootle?.publicKeyHex || null
+    const { calculateFee } = await loadWasm()
+    this.check()
+    return { ...selectInputs(spendable(this.data.utxos, null, this.tipHeight), parseAmount(amount), calculateFee), claimPublicKeyHex }
+  }
+
+  async burnToL2 (review) {
+    return this.exclusive(async () => {
+      if (!this.spendWallet || Date.now() >= this.spendExpiresAt) { this.lockSpend(); throw new Error('tari.lockExpired') }
+      await this.stopScan()
+      const { calculateFee } = await loadWasm()
+      const tip = await rpc.verifySpendView(this.data.lastSafeScannedHeight, this.data.headers[this.data.lastSafeScannedHeight], this.life.signal)
+      this.check()
+      if (!this.spendWallet || Date.now() >= this.spendExpiresAt) { this.lockSpend(); throw new Error('tari.lockExpired') }
+      if (!this.known || this.syncError || this.conflicted || this.data.lastSafeScannedHeight == null ||
+        tip.height !== this.data.lastSafeScannedHeight) throw new Error('tari.syncRequired')
+      const anchor = await rpc.header(this.data.lastSafeScannedHeight, this.life.signal)
+      if (anchor.hash !== this.data.headers[this.data.lastSafeScannedHeight]) throw new Error('tari.syncRequired')
+      const claimPublicKeyHex = this.data.ootle?.publicKeyHex
+      if (!claimPublicKeyHex) throw new Error('tari.l2SdkError')
+      const current = selectInputs(spendable(this.data.utxos, this.handles, tip.height), review.amountMicro, calculateFee)
+      if (current.feeMicro !== review.feeMicro || current.inputs.map((i) => i.commitmentHex).join() !== review.inputs.map((i) => i.commitmentHex).join()) throw new Error('tari.feeChanged')
+      clearTimeout(this.spendTimer)
+      let built
+      try {
+        built = await buildBurn(this.spendWallet, review.amountMicro, claimPublicKeyHex, review.inputs, this.handles, tip.height, this.life.signal)
+        if (Date.now() >= this.spendExpiresAt) throw new Error('tari.lockExpired')
+        if (built.feeMicro !== review.feeMicro) throw new Error('tari.feeChanged')
+      } finally { this.lockSpend() }
+      this.check()
+      const burnId = crypto.randomUUID()
+      const tx = { id: crypto.randomUUID(), family: 'tari', network: 'mainnet', symbol: 'XTM', direction: 'out', status: 'pending', createdAt: Date.now(),
+        kind: 'burn', burnId, amountMicro: review.amountMicro.toString(), feeMicro: built.feeMicro.toString(),
+        changeValueMicro: built.changeValueMicro, changeCommitmentHex: built.changeCommitmentHex,
+        inputCommitments: review.inputs.map((i) => i.commitmentHex) }
+      const record = { id: burnId, createdAt: tx.createdAt, status: 'broadcast', toOwnAccount: true,
+        amountMicro: review.amountMicro.toString(), feeMicro: built.feeMicro.toString(),
+        claimPublicKeyHex, commitmentHex: built.commitmentHex, parts: built.parts,
+        inputCommitments: tx.inputCommitments, l1TxId: tx.id,
+        minedHeight: null, outputProof: null, claim: null, failures: 0, nextAttemptAt: null, lastError: null }
+      this.l2Burns = upsertBurn(this.userId, record)
+      // Reserve before the request: a timeout or tab close does not prove rejection.
+      const next = { ...this.data, history: [...this.data.history, tx] }
+      await this.persist(next, this.persisted)
+      this.data = next
+      this.reserve()
+      try { await rpc.broadcast(built.json, this.life.signal) } catch (e) {
+        if (e.message === 'tari.rejected') {
+          tx.status = 'failed'
+          this.l2Burns = upsertBurn(this.userId, { ...record, status: 'failed' })
+        }
+        this.reserve()
+        if (!this.life.signal.aborted) await this.persist()
+        throw e
+      } finally { built.json = null; this.emit() }
+    })
+  }
+
+  claimL2Burn (burnId) {
+    const record = this.l2Burns.find((r) => r.id === burnId)
+    if (record?.status === 'mined' && record.nextAttemptAt) {
+      this.l2Burns = upsertBurn(this.userId, { ...record, nextAttemptAt: null, failures: 0 })
+    }
+    return this.refreshL2()
+  }
+
   async max () {
     const { calculateFee } = await loadWasm()
     this.check()
@@ -516,6 +686,11 @@ export class TariWallet {
       this.sealedSpend = null
       this.data = empty()
       this.unlock?.()
+      this.unlock = null
+      // The Web Lock frees only once its granted callback settles; a reopen in the same tick
+      // would otherwise see the lock still held.
+      await this.lockRequest?.catch(() => {})
+      this.lockRequest = null
       this.lifecycle = 'disposed'
     })()
     return this.disposing

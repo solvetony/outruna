@@ -65,6 +65,8 @@ Tari recovery uses a password-protected downloadable `.backup` file instead of a
 
 **Telegram or email login alone cannot recover Tari on a new device. Keep the `.backup` file and its password; Outruna cannot reset that password.** The encrypted local browser copy makes reopening convenient on the same device, but clearing browser or site data removes that local access. An exported status only means the download started, so check that you kept the file.
 
+The same Tari wallet also carries an Ootle L2 layer, shown as the **Ootle (TARI)** tab beside **Tari L1 (XTM)**. Both layers derive from the same backup file and password. Ootle shows the `otl_…` receive address and TARI balance, sends TARI, and tracks moves from L1: burning XTM to the wallet's own Ootle account is claimable as TARI after 785 L1 confirmations (about 26 hours), automatically while the wallet is unlocked. L2 spending is unlocked with the same Tari password window as L1.
+
 See [Tari recovery and deployment notes](docs/tari.md) for the backup format, security limits, and fixed broadcast proxy requirement.
 
 ## Swaps And Fees
@@ -213,7 +215,7 @@ pnpm test
 
 ## Development
 
-Tari Mainnet queries use `https://rpc.tari.com`; transaction broadcast requires the fixed same-origin `/rpc/tari/mainnet/json_rpc` reverse proxy described in [Tari deployment notes](docs/tari.md). Signing and watch-only scanning use the pinned upstream npm package [@chironbuilder/tari-l1-wasm 6.0.1-pre.2](https://www.npmjs.com/package/@chironbuilder/tari-l1-wasm/v/6.0.1-pre.2).
+Tari Mainnet queries use `https://rpc.tari.com`; transaction broadcast requires the fixed same-origin `/rpc/tari/mainnet/json_rpc` reverse proxy described in [Tari deployment notes](docs/tari.md). Signing and watch-only scanning use the pinned upstream npm package [@chironbuilder/tari-l1-wasm 6.0.1-pre.2](https://www.npmjs.com/package/@chironbuilder/tari-l1-wasm/v/6.0.1-pre.2). The Ootle L2 layer uses [@chironbuilder/ootle-sdk](https://www.npmjs.com/package/@chironbuilder/ootle-sdk) and [tari-cipherseed](https://www.npmjs.com/package/tari-cipherseed), and queries the Ootle indexer at `https://indexer-a.ootle.tari.com` directly.
 
 Requirements: Node.js and pnpm. The frontend calls the configured Outruna API and third-party services, so a local build is not a standalone offline wallet.
 
