@@ -95,4 +95,5 @@ vwap-*.json
 core.*
 release-private.pem
 release-private.key
+!release-public.pem
 docs/ootle/
