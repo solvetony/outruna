@@ -1,0 +1,35 @@
+import { W as We, a as u } from './index-BCUExil_.js';
+import { P as Pe, x as xe } from './CustomLandingScreenView-BKG1b2JP-Bqk4JW68.js';
+import './QrCode-cA9rnMIN-BEBYQEFx.js';
+import './ModalFooter-BldNwiHO-DADovvBn.js';
+import './ConnectWalletView-BLywHxyt-C9jTUhYB.js';
+import './CopyableText-CQapvaMr-CjWo4AOm.js';
+import './check-DBkb1GHz.js';
+import './createLucideIcon-DcJG6XcF.js';
+import './copy-Cow12NuB.js';
+import './Link-BdDilT2T-EdE-HTZM.js';
+import './EmailInputForm-Cqo1mda8-0wqSEwAn.js';
+import './ErrorMessage-D8VaAP5m-D9hRgC5m.js';
+import './useI18n-DJGbXMkU-C7VxKG40.js';
+import './WalletCards-DH1rqayz-W9hWnIJT.js';
+import './styles-DVyDvTdj-BqT1KQnv.js';
+import './Screen-Dtn4lspb-BQ6l2AA1.js';
+import './index-CWARkn2w-CYj5ok_e.js';
+import './ConnectEmailForm-DZRoHv1b-B7nR5If4.js';
+import './Chip-CZKIKt9K-CyUsCNuT.js';
+import './LoadingSkeleton-BMsgO5PV-Bp3Sctma.js';
+import './mail-Dmu7lkT1.js';
+import './farcaster-DPlSjvF5-YFKeqNdR.js';
+import './FingerPrintIcon-XgZmjN5P.js';
+import './ConnectPhoneForm-CSL588et-CjJzCPI6.js';
+import './twitch-5IOe4sIQ-DOIPEP-X.js';
+import './telegram-B-JqnkqZ-_EfUVDAl.js';
+import './WalletOverflowButton-BQB3rBwe-TQ-VS1Q8.js';
+import './wallet-DWviWL4y.js';
+import './ScreenLayout-XFsWudNK-Cnli8xvI.js';
+import './smartphone-vFdOL-sF.js';
+import './dijkstra-3x-KSy8X.js';
+
+const e={component:()=>{let e=We();return e.loginMethodsAndOrder&&e.loginMethodsAndOrder.primary.length>0?/*#__PURE__*/u(Pe,{connectOnly:true}):/*#__PURE__*/u(xe,{connectOnly:true})}};
+
+export { e as ConnectOrCreateScreen, e as default };
