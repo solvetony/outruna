@@ -57,6 +57,7 @@ export const tariMessages = {
   rejected: 'The Tari node rejected the transaction. Your inputs remain available.',
   broadcastUnknown: 'Submission could not be confirmed. Inputs remain reserved to prevent a double spend. Sync to check confirmation before trying another send.',
   syncing: 'Syncing Tari...', synced: 'Tari synced', syncError: 'Unable to sync Tari', unknown: 'Balance unknown', retry: 'Retry',
+  scannedThrough: 'Scanned through', savedThrough: 'Saved through', progressNotSaved: 'Progress not saved yet',
   rpcError: 'Tari RPC is unavailable. Retry later.', rpcData: 'Incomplete or invalid Tari response. Scan progress has not skipped the failed block.',
   partialBlock: 'The Tari server returned an incomplete block. Scan progress is preserved. Retry later.',
   pruned: 'This Tari node cannot provide the full recovery history. Retry later without clearing your wallet.',

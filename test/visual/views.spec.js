@@ -216,6 +216,7 @@ test('Tari views, themes, backup dialogs and transaction review', async ({ page,
   await page.getByRole('button', { name: 'Close', exact: true }).click()
   await page.evaluate(() => { window.tariFixture.pause = true; void window.tariCheck.refresh() })
   await expect.poll(() => page.evaluate(() => window.tariCheck.syncing)).toBe(true)
+  await expect(page.getByText(/Scanned through.*Saved through/)).toBeVisible()
   await expect(page.locator('.asset-right strong')).not.toHaveText('n/a')
   await capture(page, info, 'tari-refresh-cached')
   await page.getByRole('button', { name: 'Withdraw', exact: true }).click()

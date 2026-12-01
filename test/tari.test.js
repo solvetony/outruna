@@ -236,12 +236,14 @@ test('unconfirmed change is reported separately from the wallet balance', async 
 test('wallet manager scans, resumes, and does not confirm a pending send from spent inputs alone', async () => {
   const original = globalThis.fetch
   let latestState
-  const manager = new TariWallet('scan-lifecycle', (state) => { latestState = state })
+  let onSnapshot = () => {}
+  const manager = new TariWallet('scan-lifecycle', (state) => { latestState = state; onSnapshot(state) })
   const wallet = await createWallet()
   const own = await outputFixture(wallet)
   await saveWallet('scan-lifecycle', wallet, metadata())
   wallet.free()
   let tipHeight = 20
+  let pauseSecondBatch = false
   let rejection = true
   let kernelLocation = 'NotStored'
   const broadcasts = []
@@ -267,6 +269,9 @@ test('wallet manager scans, resumes, and does not confirm a pending send from sp
     if (u.pathname === '/sync_utxos_by_block') {
       const start = parseInt(u.searchParams.get('start_header_hash'), 16)
       heights.push(start)
+      if (pauseSecondBatch && start >= 50) {
+        await new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true }))
+      }
       body = { next_header_to_scan: '', blocks: Array.from({ length: tipHeight - start + 1 }, (_, i) => {
         const height = start + i
         return { height, header_hash: b64(hash(height)), mined_timestamp: timestamp + height,
@@ -355,6 +360,25 @@ test('wallet manager scans, resumes, and does not confirm a pending send from sp
       assert.deepEqual(JSON.parse(saved.metadata.history.find(tx => tx.id === pendingId).signedJson), JSON.parse(originalRequest).params.transaction)
       assert.equal(saved.metadata.lastSafeScannedHeight, 21)
     } finally { saved.wallet.free() }
+    const checkpointSaved = new Promise(resolve => {
+      onSnapshot = snapshot => { if (snapshot.savedHeight === 49) resolve() }
+    })
+    tipHeight = 80
+    pauseSecondBatch = true
+    void manager.refresh()
+    await checkpointSaved
+    await manager.dispose()
+    pauseSecondBatch = false
+    heights.length = 0
+    const reopened = new TariWallet('scan-lifecycle', state => { latestState = state })
+    try {
+      await reopened.open()
+      assert.equal(latestState.savedHeight, 49)
+      await reopened.refresh()
+      assert.equal(heights[0], 39)
+      assert.equal(latestState.savedHeight, 80)
+      assert.equal(latestState.history.find(tx => tx.id === pendingId).status, 'pending')
+    } finally { await reopened.dispose() }
   } finally { manager.dispose(); globalThis.fetch = original }
 })
 

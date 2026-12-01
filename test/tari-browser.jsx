@@ -20,6 +20,7 @@ const b64 = (hex) => btoa(String.fromCharCode(...bytes(hex)))
 window.tariFixture = { fail: false, price: new URLSearchParams(location.search).has('priced') }
 window.fetch = async (url, init) => {
   const u = new URL(url, location.origin)
+  if (u.hostname === 'beravote.4everbucket.com') return new Response(null, { status: 404 })
   if (u.pathname === '/rpc/tari/mainnet/json_rpc') throw new Error('Browser check forbids broadcasting')
   if (u.hostname === 'indexer-a.ootle.tari.com') {
     if (u.pathname === '/identity') return Response.json({})

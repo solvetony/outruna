@@ -33,7 +33,7 @@ export async function scan ({ from, to, wallet, detector, signal, onBlock, clien
           outputs.push({ raw: o, handle, valueMicro: handle.valueMicro.toString() })
         }
         signal?.throwIfAborted()
-        await onBlock(block, outputs)
+        await onBlock(block, outputs, block.height === end)
         safe = block.height
       } finally { outputs.forEach((o) => o.handle.free()) }
     }

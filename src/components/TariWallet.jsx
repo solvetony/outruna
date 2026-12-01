@@ -167,7 +167,7 @@ function PasswordStrength ({ password }) {
 }
 
 export function TariWalletUI ({ state, selected, showAssets, showOverview = true, sheet, setSheet, onEvm, networks = getWalletNetworks(), logoUrl = '/images/outruna-logo.webp', logoClickCount = 0, logoNameVisible = false, logoHighlightClass = '', onLogoClick = () => {} }) {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const [picker, setPicker] = useState(false)
   const [price, setPrice] = useState(null)
   const [feedback, setFeedback] = useState('')
@@ -251,6 +251,11 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
           <div className='wallet-subtitle'><TariIcon /><span>{t('tari.name')}</span>{state.known && <span className='online-dot' />}</div></div></div>
         <div className='wallet-header-actions tari-header-actions'><span className={state.syncError ? 'tari-sync tari-sync--error' : 'tari-sync'} role='status'>{syncProgress}</span>
           <button className='icon-button' onClick={() => manager()?.refresh()} disabled={state.syncing || !state.initialized} aria-label={t('common.refresh')}><RefreshCcw size={18} /></button></div></header>
+      {state.syncing && state.lastSafeScannedHeight != null && <p className='portfolio-value-note' role='status'>
+        {t('tari.scannedThrough')} {state.lastSafeScannedHeight.toLocaleString(locale)} · {state.savedHeight == null
+          ? t('tari.progressNotSaved')
+          : `${t('tari.savedThrough')} ${state.savedHeight.toLocaleString(locale)}`}
+      </p>}
       {showOverview && <><div className='tari-layer-tabs' role='tablist' aria-label={t('tari.title')}>
         <button type='button' role='tab' aria-selected={!isL2} className={`wallet-segment-tab ${!isL2 ? 'active' : ''}`} onClick={() => switchLayer('l1')}>{t('tari.layerL1')}</button>
         <button type='button' role='tab' aria-selected={isL2} className={`wallet-segment-tab ${isL2 ? 'active' : ''}`} onClick={() => switchLayer('l2')}>{t('tari.layerL2')}</button>

@@ -27,6 +27,7 @@ export class TariWallet {
     this.handles = new Map()
     this.life = new AbortController()
     this.tipHeight = null
+    this.savedHeight = null
     this.persisted = true
     this.syncing = false
     this.known = false
@@ -73,7 +74,7 @@ export class TariWallet {
     const history = (this.displaySnapshot?.history ?? this.data.history).map(tx => ({
       ...tx, signedJson: undefined, canRetry: this.known && this.persisted && !this.conflicted && retryableSend(tx, this.data.utxos)
     }))
-    this.notify({ ...this.data, historySnapshot: undefined, history, initialized: !!this.wallet, needsPassword: !!this.wallet && this.needsPassword, unlocked: !!this.spendWallet && Date.now() < this.spendExpiresAt,
+    this.notify({ ...this.data, savedHeight: this.savedHeight, historySnapshot: undefined, history, initialized: !!this.wallet, needsPassword: !!this.wallet && this.needsPassword, unlocked: !!this.spendWallet && Date.now() < this.spendExpiresAt,
       spendExpiresAt: this.spendExpiresAt || null, ready: !this.busy, busy: this.busy, persisted: this.persisted,
       syncing: this.syncing, syncError: this.syncError, error: this.error, known: this.known, displayKnown, displayTotalMicro: this.known ? totalMicro : this.previousTotalMicro, tipHeight: this.tipHeight,
       l2: { address: ootle?.address || '', publicKeyHex: ootle?.publicKeyHex || '', componentAddress: ootle?.componentAddress || '', unlocked: !!this.l2Account, error: this.l2Error,
@@ -138,6 +139,7 @@ export class TariWallet {
         this.needsPassword = saved.legacy
         this.sealedSpend = saved.sealedSpend
         this.data = { ...empty(), ...saved.metadata }
+        this.savedHeight = this.data.lastSafeScannedHeight
         this.reserve()
         this.l2Activity = this.data.ootle?.activityV1 || []
         this.displaySnapshot = this.data.historySnapshot ?? { history: this.data.history }
@@ -198,7 +200,10 @@ export class TariWallet {
       const available = spendable(inputs, null, this.tipHeight).reduce((n, u) => n + BigInt(u.valueMicro), 0n)
       data.historySnapshot = { history: data.history, totalMicro: String(total), availableMicro: String(available) }
     }
-    try { this.revision = await storage.saveWatchWallet(this.userId, wallet, data, this.sealedSpend, this.revision) } catch (e) {
+    try {
+      this.revision = await storage.saveWatchWallet(this.userId, wallet, data, this.sealedSpend, this.revision)
+      this.savedHeight = data.lastSafeScannedHeight
+    } catch (e) {
       if (e.message === 'tari.storageConflict') {
         this.conflicted = true
         this.known = false
@@ -318,7 +323,7 @@ export class TariWallet {
       this.rebuild()
       const pendingInputs = new Set(history.filter(tx => tx.status === 'pending').flatMap(tx => tx.inputCommitments || []))
       await scan({ from, to: tip.height, wallet: this.wallet, detector: pool, signal, bucket: repairing,
-        onBlock: async (block, outputs) => {
+        onBlock: async (block, outputs, batchEnd) => {
           signal.throwIfAborted()
           if (block.height > from && block.previousHash !== this.data.headers[block.height - 1]) throw new Error('tari.syncRequired')
           const spent = new Set(block.inputs)
@@ -335,10 +340,10 @@ export class TariWallet {
           const headers = { ...this.data.headers, [block.height]: block.hash }
           for (const key of Object.keys(headers)) if (Number(key) < block.height - 12) delete headers[key]
           const next = { ...this.data, utxos: nextUtxos, history: nextHistory, headers, lastSafeScannedHeight: block.height }
-          if (block.height % 50 === 0) await this.persist(next)
+          if (batchEnd && block.height !== tip.height) await this.persist(next, this.persisted)
           signal.throwIfAborted()
           this.data = next
-          if (block.height % 50 === 0) this.emit()
+          if (batchEnd || block.height % 10 === 0) this.emit()
         } })
       if (this.data.headers[tip.height] !== tip.hash) throw new Error('tari.syncRequired')
       const checkedFrom = this.data.repairScanFrom ?? from
@@ -457,7 +462,10 @@ export class TariWallet {
         const file = await backup.exportBackup({ wallet: full, birthdayMs: this.data.birthdayMs, password, signal })
         if (this.needsPassword) {
           const sealed = await backup.sealSpend({ wallet: full, userId: this.userId, address: this.data.address, password, signal })
-          if (!this.storageUnavailable) this.revision = await storage.saveWatchWallet(this.userId, this.wallet, this.data, sealed, this.revision)
+          if (!this.storageUnavailable) {
+            this.revision = await storage.saveWatchWallet(this.userId, this.wallet, this.data, sealed, this.revision)
+            this.savedHeight = this.data.lastSafeScannedHeight
+          }
           this.sealedSpend = sealed
           this.needsPassword = false
           if (this.legacyWallet === full) this.legacyWallet = null
@@ -483,7 +491,10 @@ export class TariWallet {
         this.committing = true
         const metadata = { ...this.data, backupExportedAt: Date.now() }
         await download(file)
-        if (!this.storageUnavailable) this.revision = await storage.saveWatchWallet(this.userId, this.wallet, metadata, sealed, this.revision)
+        if (!this.storageUnavailable) {
+          this.revision = await storage.saveWatchWallet(this.userId, this.wallet, metadata, sealed, this.revision)
+          this.savedHeight = metadata.lastSafeScannedHeight
+        }
         this.sealedSpend = sealed
         this.data = metadata
       } finally {
@@ -565,6 +576,7 @@ export class TariWallet {
       this.wallet = imported.wallet
       this.pendingImport = null
       this.data = data
+      this.savedHeight = null
       this.l2Activity = data.ootle?.activityV1 || []
       this.sealedSpend = imported.sealedSpend
       this.needsPassword = false
@@ -592,6 +604,7 @@ export class TariWallet {
       this.needsPassword = false
       this.cancelImport()
       this.data = empty()
+      this.savedHeight = null
       this.l2Activity = []
       this.revision = null
       this.known = false
