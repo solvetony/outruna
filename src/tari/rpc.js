@@ -168,16 +168,21 @@ export async function hydrate (block, owned, signal) {
   })
 }
 
-export async function minedKernelHeight (kernel, tipHeight, signal) {
+export async function kernelStatus (kernel, tipHeight, signal) {
   if (!/^[a-f0-9]{64}$/i.test(kernel?.nonce) || !/^[a-f0-9]{64}$/i.test(kernel?.signature)) return null
   const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)])
   const query = new URLSearchParams({ excess_sig_nonce: kernel.nonce, excess_sig_sig: kernel.signature })
   const result = await request(`${externalUrls.tariRpc}/transactions?${query}`, { signal: bounded, delays: [] })
-  if (result.location !== 'Mined') return null
+  if (result.location === 'NotStored' || result.location === 'InMempool') return { location: result.location }
+  if (result.location !== 'Mined' || result.mined_height == null) return null
   const height = integer(result.mined_height)
   if (height > tipHeight) return null
   const anchor = await header(height, bounded)
-  return anchor.hash === bytesHex(result.mined_header_hash, 32) ? height : null
+  return anchor.hash === bytesHex(result.mined_header_hash, 32) ? { location: 'Mined', height } : null
+}
+
+export async function minedKernelHeight (kernel, tipHeight, signal) {
+  return (await kernelStatus(kernel, tipHeight, signal))?.height ?? null
 }
 
 export async function broadcast (json, signal) {

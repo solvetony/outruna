@@ -315,9 +315,34 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
         : <Send state={state} onClose={close} errorText={errorText} onSuccess={() => showFeedback(t('tari.sent'), 2000)} />)}
       {sheet === 'history' && <>{!isL2 && !state.known && <p role='status'>{t(sync)}</p>}{!historyEntries.length && <p>{t('tari.emptyHistory')}</p>}{[...historyEntries].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, historyLimit).map((tx) => <article className='tari-history' key={tx.id || tx.key}>
         <Row label={t(`tari.${tx.direction}`)}>{formatMicro(tx.amountMicro)} {t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</Row><Row label={t(`tari.${tx.unverifiedSpend && tx.status === 'pending' ? 'unverifiedSpend' : tx.status}`)}>{tx.createdAt == null ? t('tari.unavailable') : new Date(tx.createdAt).toLocaleString()}</Row>
+        {!isL2 && tx.status === 'pending' && tx.pendingReason && tx.pendingReason !== 'unverifiedSpend' && <p>{t(`tari.${tx.pendingReason}`)}</p>}
+        {!isL2 && tx.status === 'pending' && !tx.unverifiedSpend && tx.kernelLocation === 'InMempool' && <p>{t('tari.inMempool')}</p>}
         {tx.recipient && <p className='tari-address'>{tx.recipient}</p>}{tx.feeMicro != null && <Row label={t('tari.fee')}>{formatMicro(tx.feeMicro)} {t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</Row>}{tx.minedHeight != null && <Row label={t('tari.height')}>{tx.minedHeight}</Row>}
+        {!isL2 && tx.status === 'pending' && <RetrySend tx={tx} state={state} errorText={errorText} />}
       </article>)}{historyEntries.length > historyLimit && <button type='button' className='wallet-button wallet-button--secondary' onClick={() => setHistoryLimit(limit => limit + 30)}>{t('nav.more')}</button>}</>}
     </Sheet>}
+  </>
+}
+
+function RetrySend ({ tx, state, errorText }) {
+  const { t } = useI18n()
+  const [confirm, setConfirm] = useState(false)
+  const [error, setError] = useState('')
+  const [sent, setSent] = useState(false)
+  return <>
+    {error && <p role='alert'>{error}</p>}
+    {sent && <p role='status'>{t('tari.sent')}</p>}
+    {tx.canRetry && (confirm
+      ? <><p>{t('tari.retrySubmissionNotice')}</p>
+        <button type='button' className='wallet-button wallet-button--secondary' disabled={state.busy} onClick={() => setConfirm(false)}>{t('common.cancel')}</button>
+        <button type='button' className='wallet-button wallet-button--primary' disabled={state.busy} onClick={async () => {
+          const manager = state.manager.current
+          setConfirm(false)
+          setError('')
+          setSent(false)
+          try { await manager.retrySend(tx.id); setSent(true) } catch (e) { setError(errorText(e)) } finally { manager.refresh() }
+        }}>{t('tari.confirmRetrySubmission')}</button></>
+      : <button type='button' className='wallet-button wallet-button--secondary' disabled={state.busy} onClick={() => setConfirm(true)}>{t('tari.retrySubmission')}</button>)}
   </>
 }
 

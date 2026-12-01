@@ -243,6 +243,8 @@ test('wallet manager scans, resumes, and does not confirm a pending send from sp
   wallet.free()
   let tipHeight = 20
   let rejection = true
+  let kernelLocation = 'NotStored'
+  const broadcasts = []
   const heights = []
   const rawOutput = {
     commitment: own.commitmentHex, encrypted_data: { data: own.encryptedDataHex }, sender_offset_public_key: own.senderOffsetPubHex,
@@ -253,7 +255,7 @@ test('wallet manager scans, resumes, and does not confirm a pending send from sp
   const hash = (height) => height.toString(16).padStart(64, '0')
   const timestamp = Math.floor(Date.now() / 1000) - 100
   const b64 = (hex) => Buffer.from(hex, 'hex').toString('base64')
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, init) => {
     const u = new URL(url, 'https://outruna.top')
     let body
     if (u.pathname.endsWith('/get_tip_info')) body = { metadata: { best_block_height: tipHeight, best_block_hash: hash(tipHeight), pruned_height: 0, timestamp: timestamp + tipHeight }, is_synced: true }
@@ -273,7 +275,11 @@ test('wallet manager scans, resumes, and does not confirm a pending send from sp
       }) }
     }
     if (u.pathname === '/get_utxos_by_block') body = { height: 20, header_hash: hash(20), outputs: [rawOutput] }
-    if (u.pathname === '/rpc/tari/mainnet/json_rpc') body = { result: { accepted: !rejection } }
+    if (u.pathname === '/transactions') body = { location: kernelLocation }
+    if (u.pathname === '/rpc/tari/mainnet/json_rpc') {
+      broadcasts.push(init.body)
+      body = { result: { accepted: !rejection } }
+    }
     return Response.json(body)
   }
   try {
@@ -295,6 +301,30 @@ test('wallet manager scans, resumes, and does not confirm a pending send from sp
     assert.equal(manager.data.history.at(-1).status, 'pending')
     assert.equal(manager.data.utxos[0].reserved, true)
     const pendingId = manager.data.history.at(-1).id
+    kernelLocation = 'InMempool'
+    await manager.refresh()
+    assert.equal(latestState.history.find(tx => tx.id === pendingId).kernelLocation, 'InMempool')
+    await assert.rejects(manager.retrySend(pendingId), /syncRequired/)
+    kernelLocation = 'NotStored'
+    await manager.refresh()
+    assert.equal(latestState.history.find(tx => tx.id === pendingId).canRetry, true)
+    assert.equal(latestState.history.find(tx => tx.id === pendingId).signedJson, undefined)
+    const originalRequest = broadcasts.at(-1)
+    kernelLocation = 'InMempool'
+    await assert.rejects(manager.retrySend(pendingId), /syncRequired/)
+    assert.equal(broadcasts.length, 2)
+    kernelLocation = 'NotStored'
+    rejection = true
+    await assert.rejects(manager.retrySend(pendingId), /broadcastUnknown/)
+    assert.equal(broadcasts.at(-1), originalRequest)
+    assert.equal(manager.data.history.find(tx => tx.id === pendingId).status, 'pending')
+    assert.equal(manager.data.utxos[0].reserved, true)
+    rejection = false
+    await manager.refresh()
+    await manager.retrySend(pendingId)
+    assert.equal(broadcasts.at(-1), originalRequest)
+    assert.equal(manager.data.utxos[0].reserved, true)
+    await assert.rejects(manager.retrySend(pendingId), /syncRequired/)
     tipHeight = 21
     const previousBalance = manager.previousTotalMicro
     const syncing = manager.refresh()
@@ -304,10 +334,12 @@ test('wallet manager scans, resumes, and does not confirm a pending send from sp
     await syncing
     assert.equal(latestState.displayTotalMicro, latestState.totalMicro)
     assert.equal(manager.data.history.find(tx => tx.id === pendingId).status, 'pending')
+    assert.equal(manager.data.history.find(tx => tx.id === pendingId).pendingReason, 'unverifiedSpend')
     assert.equal(manager.data.utxos[0].spentHeight, 21)
     assert.equal(manager.handles.size, 0)
     assert.equal(manager.data.lastSafeScannedHeight, 21)
-    assert.deepEqual(heights, [20, 20])
+    assert.deepEqual(heights, [20, 20, 20, 20, 20])
+    await assert.rejects(manager.retrySend(pendingId), /syncRequired/)
     manager.data.history.push(
       { id: 'recovered', direction: 'out', status: 'pending', changeCommitmentHex: manager.data.utxos[0].commitmentHex },
       { id: 'unresolved', direction: 'out', status: 'pending' }
@@ -316,6 +348,13 @@ test('wallet manager scans, resumes, and does not confirm a pending send from sp
     assert.equal(manager.data.history.find(tx => tx.id === 'recovered').status, 'pending')
     assert.equal(manager.data.history.find(tx => tx.id === 'unresolved').status, 'pending')
     assert.equal(manager.data.utxos.length, 1)
+    const saved = await loadWallet('scan-lifecycle')
+    try {
+      assert.equal(saved.metadata.historySnapshot.history.find(tx => tx.id === 'unresolved').pendingReason, 'pendingInputsMissing')
+      assert.match(saved.metadata.history.find(tx => tx.id === pendingId).kernel.signature, /^[a-f0-9]{64}$/)
+      assert.deepEqual(JSON.parse(saved.metadata.history.find(tx => tx.id === pendingId).signedJson), JSON.parse(originalRequest).params.transaction)
+      assert.equal(saved.metadata.lastSafeScannedHeight, 21)
+    } finally { saved.wallet.free() }
   } finally { manager.dispose(); globalThis.fetch = original }
 })
 

@@ -21,6 +21,13 @@ test('historical repair rewinds to the known input and requires matching spend a
   assert.equal(reconcileSends([tx], [input, change], 55, 200)[0].status, 'confirmed')
   assert.equal(reconcileSends([tx], [input, { ...change, minedHeight: 101 }], 55, 200)[0].status, 'pending')
   assert.equal(reconcileSends([tx], [input], 55, 200, new Map([['send', 100]]))[0].status, 'confirmed')
+  assert.equal(repairStart([{ ...tx, repairChecked: true }], [], 190, 20), 20)
+  const [missing] = reconcileSends([tx], [], 20, 200)
+  assert.equal(missing.pendingReason, 'pendingInputsMissing')
+  assert.equal(repairStart([missing], [], 190, 20), 190)
+  const [unspent] = reconcileSends([tx], [{ ...input, spentHeight: null }], 55, 200)
+  assert.equal(unspent.pendingReason, 'pendingInputsUnspent')
+  assert.equal(unspent.status, 'pending')
 })
 
 test('kernel lookup requires the mined header to match the live chain', async t => {
