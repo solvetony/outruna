@@ -19,13 +19,23 @@ export function TariFaucet ({ wallet }) {
   const [busy, setBusy] = useState(false)
   const container = useRef(null); const widget = useRef(null)
   const funding = useFaucetHistory(revision)
+  const showSync = error === 'faucet.busy' || error === 'faucet.unavailable'
   useEffect(() => {
     const controller = new AbortController()
-    const load = () => fetchJson(api.tariFaucet.status, { signal: controller.signal }).then(setStatus).catch(() => { if (!controller.signal.aborted) setError('faucet.unavailable') })
+    let timer
+    const load = async () => {
+      try {
+        const value = await fetchJson(api.tariFaucet.status, { signal: controller.signal })
+        if (!controller.signal.aborted) setStatus(value)
+      } catch {
+        if (!controller.signal.aborted) setError(old => old || 'faucet.unavailable')
+      } finally {
+        if (!controller.signal.aborted) timer = setTimeout(load, showSync ? 3000 : 30000)
+      }
+    }
     load()
-    const timer = setInterval(load, 30000)
-    return () => { clearInterval(timer); controller.abort() }
-  }, [revision])
+    return () => { clearTimeout(timer); controller.abort() }
+  }, [revision, showSync])
   useEffect(() => {
     let cancelled = false
     setToken('')
@@ -62,6 +72,7 @@ export function TariFaucet ({ wallet }) {
     }
   }
   const payouts = status?.payouts || []
+  const sync = status?.sync
   const changeCommitments = new Set(status?.changeCommitments || [])
   const deposits = status ? funding.entries.filter((entry) => !changeCommitments.has(entry.id)) : []
   return <section className='tari-faucet'>
@@ -72,6 +83,9 @@ export function TariFaucet ({ wallet }) {
       {coolingDown && <p>{t('faucet.nextClaim')} {new Date(status.nextClaimAt).toLocaleString(locale)}</p>}
       {status && !status.ready && <p role='status'>{t('faucet.unavailable')}</p>}
       {error && <p className='swap-error' role='alert'>{t(error)}</p>}{feedback && <p role='status'>{t(feedback)}</p>}
+      {showSync && Number.isSafeInteger(sync?.height) && Number.isSafeInteger(sync?.targetHeight) && <p className='tari-faucet-note' role='status'>
+        {t('tari.syncing')} {Math.max(0, sync.height).toLocaleString(locale)} / {sync.targetHeight.toLocaleString(locale)}
+      </p>}
     </div>
     <div className='tari-faucet-address'><span>{t('faucet.address')}</span><code title={FAUCET.address}>{formatAddress(FAUCET.address, 10, 8)}</code><button type='button' className='icon-button' aria-label={t('wallet.copyAddress')} onClick={async () => {
       try { await navigator.clipboard.writeText(FAUCET.address); setFeedback('tari.addressCopied') } catch { setError('faucet.copyFailed') }
