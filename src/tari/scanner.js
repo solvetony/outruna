@@ -7,11 +7,16 @@ export async function scan ({ from, to, wallet, detector, signal, onBlock, clien
   let safe = from - 1
   const configured = client === rpc && VITE_TARI_CACHE_URL && VITE_TARI_CACHE_PUBLIC_KEY
   if (configured) client = cacheClient(rpc, VITE_TARI_CACHE_URL, VITE_TARI_CACHE_PUBLIC_KEY, bucket)
-  for (let start = from; start <= to;) {
+  let start = from
+  let pending
+  while (start <= to) {
     signal?.throwIfAborted()
     const end = Math.min(to, configured ? Math.floor(start / 50) * 50 + 49 : start + 49)
-    const blocks = await client.blocks(start, end, signal)
+    const blocks = await (pending || client.blocks(start, end, signal))
     if (blocks.length !== end - start + 1) throw new Error('tari.rpcData')
+    const nextStart = end + 1
+    const nextEnd = Math.min(to, configured ? Math.floor(nextStart / 50) * 50 + 49 : nextStart + 49)
+    pending = nextStart <= to ? client.blocks(nextStart, nextEnd, signal) : null
     for (const block of blocks) {
       signal?.throwIfAborted()
       if (block.height !== safe + 1) throw new Error('tari.rpcData')
