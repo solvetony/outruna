@@ -167,7 +167,7 @@ function PasswordStrength ({ password }) {
 }
 
 export function TariWalletUI ({ state, selected, showAssets, showOverview = true, sheet, setSheet, onEvm, networks = getWalletNetworks(), logoUrl = '/images/outruna-logo.webp', logoClickCount = 0, logoNameVisible = false, logoHighlightClass = '', onLogoClick = () => {} }) {
-  const { t, locale } = useI18n()
+  const { t } = useI18n()
   const [picker, setPicker] = useState(false)
   const [price, setPrice] = useState(null)
   const [feedback, setFeedback] = useState('')
@@ -178,8 +178,11 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
   const isL2 = layer === 'l2'
   const l2 = state.l2 || {}
   const [historyLimit, setHistoryLimit] = useState(30)
-  useEffect(() => { setHistoryLimit(30) }, [sheet, layer, state.address])
-  const historyEntries = isL2 ? l2.activity || [] : state.history
+  const [historyFilter, setHistoryFilter] = useState('out')
+  useEffect(() => { setHistoryLimit(30); setHistoryFilter('out') }, [sheet, layer, state.address])
+  const historyEntries = sheet === 'history' ? (isL2 ? l2.activity || [] : state.history).filter(tx =>
+    historyFilter === 'pending' ? tx.status === 'pending' : tx.status !== 'pending' && tx.direction === historyFilter
+  ) : []
   const activeAddress = isL2 ? l2.address : state.address
   const layerStorageKey = () => `${LAYER_STORAGE_PREFIX}${manager()?.userId || state.address || ''}`
   useEffect(() => {
@@ -251,11 +254,6 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
           <div className='wallet-subtitle'><TariIcon /><span>{t('tari.name')}</span>{state.known && <span className='online-dot' />}</div></div></div>
         <div className='wallet-header-actions tari-header-actions'><span className={state.syncError ? 'tari-sync tari-sync--error' : 'tari-sync'} role='status'>{syncProgress}</span>
           <button className='icon-button' onClick={() => manager()?.refresh()} disabled={state.syncing || !state.initialized} aria-label={t('common.refresh')}><RefreshCcw size={18} /></button></div></header>
-      {state.syncing && state.lastSafeScannedHeight != null && <p className='portfolio-value-note' role='status'>
-        {t('tari.scannedThrough')} {state.lastSafeScannedHeight.toLocaleString(locale)} · {state.savedHeight == null
-          ? t('tari.progressNotSaved')
-          : `${t('tari.savedThrough')} ${state.savedHeight.toLocaleString(locale)}`}
-      </p>}
       {showOverview && <><div className='tari-layer-tabs' role='tablist' aria-label={t('tari.title')}>
         <button type='button' role='tab' aria-selected={!isL2} className={`wallet-segment-tab ${!isL2 ? 'active' : ''}`} onClick={() => switchLayer('l1')}>{t('tari.layerL1')}</button>
         <button type='button' role='tab' aria-selected={isL2} className={`wallet-segment-tab ${isL2 ? 'active' : ''}`} onClick={() => switchLayer('l2')}>{t('tari.layerL2')}</button>
@@ -318,8 +316,14 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
       {sheet === 'send' && (isL2
         ? <L2Send state={state} onClose={close} errorText={errorText} onSuccess={() => showFeedback(t('tari.sent'), 2000)} />
         : <Send state={state} onClose={close} errorText={errorText} onSuccess={() => showFeedback(t('tari.sent'), 2000)} />)}
-      {sheet === 'history' && <>{!isL2 && !state.known && <p role='status'>{t(sync)}</p>}{!historyEntries.length && <p>{t('tari.emptyHistory')}</p>}{[...historyEntries].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, historyLimit).map((tx) => <article className='tari-history' key={tx.id || tx.key}>
+      {sheet === 'history' && <>
+        <div className='tari-layer-tabs' role='group' aria-label={t('common.history')}>
+          {['out', 'in', 'pending'].map(filter => <button key={filter} type='button' aria-pressed={historyFilter === filter} className={`wallet-segment-tab ${historyFilter === filter ? 'active' : ''}`} onClick={() => { setHistoryFilter(filter); setHistoryLimit(30) }}>{t(`tari.${filter}`)}</button>)}
+        </div>
+        {!isL2 && !state.known && <p role='status'>{t(sync)}</p>}{!historyEntries.length && <p>{t('tari.emptyHistory')}</p>}{historyEntries.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, historyLimit).map((tx) => <article className='tari-history' key={tx.id || tx.key}>
         <Row label={t(`tari.${tx.direction}`)}>{formatMicro(tx.amountMicro)} {t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</Row><Row label={t(`tari.${tx.unverifiedSpend && tx.status === 'pending' ? 'unverifiedSpend' : tx.status}`)}>{tx.createdAt == null ? t('tari.unavailable') : new Date(tx.createdAt).toLocaleString()}</Row>
+        {!isL2 && tx.direction === 'out' && tx.status === 'pending' && tx.kernelLocation !== 'InMempool' &&
+          Number.isFinite(tx.createdAt) && Date.now() - tx.createdAt >= 86400000 && <p>{t('tari.stalePending')}</p>}
         {!isL2 && tx.status === 'pending' && tx.pendingReason && tx.pendingReason !== 'unverifiedSpend' && <p>{t(`tari.${tx.pendingReason}`)}</p>}
         {!isL2 && tx.status === 'pending' && !tx.unverifiedSpend && tx.kernelLocation === 'InMempool' && <p>{t('tari.inMempool')}</p>}
         {tx.recipient && <p className='tari-address'>{tx.recipient}</p>}{tx.feeMicro != null && <Row label={t('tari.fee')}>{formatMicro(tx.feeMicro)} {t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</Row>}{tx.minedHeight != null && <Row label={t('tari.height')}>{tx.minedHeight}</Row>}

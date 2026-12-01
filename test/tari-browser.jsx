@@ -125,7 +125,11 @@ function Harness () {
     },
     async historyFixture () {
       const manager = state.manager.current
-      manager.data.history = [{ id: 'visual-incoming', direction: 'in', status: 'confirmed', amountMicro: '1000000', feeMicro: '0', createdAt: Date.now() }]
+      manager.data.history = [
+        { id: 'visual-incoming', direction: 'in', status: 'confirmed', amountMicro: '1000000', feeMicro: '0', createdAt: Date.now() },
+        { id: 'visual-outgoing', direction: 'out', status: 'confirmed', amountMicro: '2000000', createdAt: Date.now() },
+        { id: 'visual-pending', direction: 'out', status: 'pending', amountMicro: '5000000', pendingReason: 'pendingInputsUnspent', createdAt: Date.now() - 2 * 86400000 }
+      ]
       manager.emit()
     },
     async l2Fixture (burns, activity) {
