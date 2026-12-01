@@ -365,8 +365,22 @@ test('wallet manager scans, resumes, and does not confirm a pending send from sp
     })
     tipHeight = 80
     pauseSecondBatch = true
-    void manager.refresh()
+    const activeScan = manager.refresh()
     await checkpointSaved
+    const documentDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'document')
+    try {
+      const tab = { hidden: true }
+      Object.defineProperty(globalThis, 'document', { configurable: true, value: tab })
+      manager.hide()
+      assert.equal(manager.scanAbort.signal.aborted, false)
+      tab.hidden = false
+      manager.hide()
+      assert.equal(manager.scanning, activeScan)
+      assert.equal(latestState.savedHeight, 49)
+    } finally {
+      if (documentDescriptor) Object.defineProperty(globalThis, 'document', documentDescriptor)
+      else delete globalThis.document
+    }
     await manager.dispose()
     pauseSecondBatch = false
     heights.length = 0

@@ -47,9 +47,6 @@ export class TariWallet {
     this.hide = () => {
       if (globalThis.document?.hidden) {
         this.lockSpend()
-        this.scanAbort?.abort()
-      } else if (this.scanning) {
-        this.scanning.then(() => { if (!globalThis.document?.hidden) this.refresh() })
       } else this.refresh()
     }
     this.pageHide = () => this.lockSpend()
@@ -294,6 +291,8 @@ export class TariWallet {
   }
 
   async runScan () {
+    const beforeReplay = this.data
+    const beforeRevision = this.revision
     this.scanAbort = new AbortController()
     const signal = this.scanAbort.signal
     const cancel = () => this.scanAbort?.abort()
@@ -340,7 +339,7 @@ export class TariWallet {
           const headers = { ...this.data.headers, [block.height]: block.hash }
           for (const key of Object.keys(headers)) if (Number(key) < block.height - 12) delete headers[key]
           const next = { ...this.data, utxos: nextUtxos, history: nextHistory, headers, lastSafeScannedHeight: block.height }
-          if (batchEnd && block.height !== tip.height) await this.persist(next, this.persisted)
+          if (batchEnd && block.height !== tip.height && (repairing || block.height >= (this.savedHeight ?? 0))) await this.persist(next, this.persisted)
           signal.throwIfAborted()
           this.data = next
           if (batchEnd || block.height % 10 === 0) this.emit()
@@ -373,7 +372,10 @@ export class TariWallet {
       this.rebuild()
       if (this.data.lastSafeScannedHeight !== tip.height) throw new Error('tari.syncRequired')
       this.known = true
-    } catch (e) { if (!signal.aborted) this.syncError = e.message } finally {
+    } catch (e) {
+      if (this.revision === beforeRevision && (this.data.lastSafeScannedHeight ?? -1) < (beforeReplay.lastSafeScannedHeight ?? -1)) this.data = beforeReplay
+      if (!signal.aborted) this.syncError = e.message
+    } finally {
       pool.dispose()
       this.life.signal.removeEventListener('abort', cancel)
       this.syncing = false
