@@ -1,6 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fetchL2Deposits, depositsForVaults, mergeL2Activity, readL2Activity, recordL2Activity } from '../src/tari/l2/activity.js'
+import { mergeWalletL2Activity } from '../src/tari/l2/activity.js'
+
+test('wallet activity dedupes receipts and keeps unresolved sends outside the display cap', () => {
+  const send = { id: 'local', txId: 'mine', direction: 'out', status: 'pending' }
+  const receipt = { key: 'pub:other:v', txId: 'other', direction: 'in' }
+  const entries = [receipt, receipt, { key: 'pub:mine:v', txId: 'mine', direction: 'in' }]
+  assert.deepEqual(mergeWalletL2Activity([send], entries), [send, { ...receipt, id: receipt.key }])
+  assert.equal(mergeWalletL2Activity([send], Array.from({ length: 60 }, (_, i) => ({ key: String(i) }))).length, 51)
+})
 import { TARI_RESOURCE_ADDRESS } from '../src/tari/l2/constants.js'
 
 const VAULT_KEY = 'ab'.repeat(32)

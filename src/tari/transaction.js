@@ -1,6 +1,13 @@
 import { loadWasm } from './wallet.js'
 import { FEE_PER_GRAM } from './constants.js'
 
+export function kernelIdentity (json) {
+  const kernels = JSON.parse(json).body?.kernels
+  if (kernels?.length !== 1) return null
+  const { public_nonce: nonce, signature } = kernels[0].excess_sig || {}
+  return /^[a-f0-9]{64}$/i.test(nonce) && /^[a-f0-9]{64}$/i.test(signature) ? { nonce, signature } : null
+}
+
 export async function signTransaction (wallet, review, handles, tipHeight, signal) {
   signal?.throwIfAborted()
   const { WasmTxBuilder } = await loadWasm()

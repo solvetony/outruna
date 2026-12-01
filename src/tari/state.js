@@ -4,14 +4,15 @@ import * as backup from './backup.js'
 import * as rpc from './rpc.js'
 import { ownershipPool } from './worker-pool.js'
 import { scan } from './scanner.js'
+import { reconcileSends, repairStart } from './reconcile.js'
 import { parseAmount } from './amount.js'
 import { normalizeAddress } from './address.js'
 import { maximum, selectInputs, spendable } from './inputs.js'
-import { signTransaction } from './transaction.js'
+import { kernelIdentity, signTransaction } from './transaction.js'
 import { deriveL2Identity } from './l2/identity.js'
 import { fetchL2Balances } from './l2/balances.js'
 import { validateL2Recipient, sendTari } from './l2/send.js'
-import { readL2Activity, recordL2Activity, fetchL2Deposits, mergeL2Activity } from './l2/activity.js'
+import { fetchL2Deposits, mergeWalletL2Activity, settleL2Activity } from './l2/activity.js'
 import { buildBurn } from './l2/burn.js'
 import { tickBridge } from './l2/bridge.js'
 import { readBurns, upsertBurn } from './l2/burnStore.js'
@@ -37,12 +38,19 @@ export class TariWallet {
     this.revision = null
     this.l2Account = null
     this.l2Error = null
-    this.l2Activity = readL2Activity(userId)
+    this.l2Activity = []
     this.l2Preview = []
     this.l2Burns = readBurns(userId)
     this.lifecycle = 'active'
     this.activeOperations = new Set()
-    this.hide = () => { if (globalThis.document?.hidden) this.lockSpend() }
+    this.hide = () => {
+      if (globalThis.document?.hidden) {
+        this.lockSpend()
+        this.scanAbort?.abort()
+      } else if (this.scanning) {
+        this.scanning.then(() => { if (!globalThis.document?.hidden) this.refresh() })
+      } else this.refresh()
+    }
     this.pageHide = () => this.lockSpend()
     globalThis.document?.addEventListener('visibilitychange', this.hide)
     globalThis.addEventListener?.('pagehide', this.pageHide)
@@ -58,16 +66,17 @@ export class TariWallet {
     const pendingMicro = this.data.history.filter((tx) => tx.direction === 'out' && tx.status === 'pending' && !this.data.utxos.some((u) => u.commitmentHex === tx.changeCommitmentHex))
       .reduce((n, tx) => n + BigInt(tx.changeValueMicro || 0), 0n)
     const totalMicro = totalMined
+    if (this.known) this.displaySnapshot = { history: this.data.history, totalMicro, availableMicro }
     if (this.known || (!this.syncing && this.wallet && this.data.lastSafeScannedHeight != null && this.previousTotalMicro == null)) this.previousTotalMicro = totalMicro
-    const displayKnown = this.known || (this.syncing && this.previousTotalMicro != null)
+    const displayKnown = this.known || this.previousTotalMicro != null
     const ootle = this.data.ootle || null
-    this.notify({ ...this.data, initialized: !!this.wallet, needsPassword: !!this.wallet && this.needsPassword, unlocked: !!this.spendWallet && Date.now() < this.spendExpiresAt,
+    this.notify({ ...this.data, history: this.displaySnapshot?.history ?? this.data.history, initialized: !!this.wallet, needsPassword: !!this.wallet && this.needsPassword, unlocked: !!this.spendWallet && Date.now() < this.spendExpiresAt,
       spendExpiresAt: this.spendExpiresAt || null, ready: !this.busy, busy: this.busy, persisted: this.persisted,
-      syncing: this.syncing, syncError: this.syncError, error: this.error, known: this.known, displayKnown, displayTotalMicro: displayKnown && this.syncing ? this.previousTotalMicro : totalMicro, tipHeight: this.tipHeight,
+      syncing: this.syncing, syncError: this.syncError, error: this.error, known: this.known, displayKnown, displayTotalMicro: this.known ? totalMicro : this.previousTotalMicro, tipHeight: this.tipHeight,
       l2: { address: ootle?.address || '', publicKeyHex: ootle?.publicKeyHex || '', componentAddress: ootle?.componentAddress || '', unlocked: !!this.l2Account, error: this.l2Error,
         totalMicro: ootle?.cachedTotalMicro ?? null, privateMicro: ootle?.cachedPrivateMicro ?? null, cachedAt: ootle?.cachedAt ?? null, divisibility: ootle?.cachedDivisibility ?? 6,
         activity: [...this.l2Activity, ...this.l2Preview], burns: this.l2Burns },
-      availableMicro, displayAvailableMicro: this.syncing ? this.previousAvailableMicro : this.known ? availableMicro : null, totalMicro, pendingMicro, lockedMicro: totalMined - availableMicro })
+      availableMicro, displayAvailableMicro: this.known ? availableMicro : this.previousAvailableMicro, totalMicro, pendingMicro, lockedMicro: totalMined - availableMicro })
   }
 
   check () { this.life.signal.throwIfAborted() }
@@ -126,8 +135,12 @@ export class TariWallet {
         this.needsPassword = saved.legacy
         this.sealedSpend = saved.sealedSpend
         this.data = { ...empty(), ...saved.metadata }
+        this.l2Activity = this.data.ootle?.activityV1 || []
+        this.displaySnapshot = this.data.historySnapshot ?? { history: this.data.history }
         if (this.data.lastSafeScannedHeight != null) {
-          this.previousTotalMicro = this.data.utxos.filter((u) => !u.spentHeight && !u.reserved).reduce((sum, u) => sum + BigInt(u.valueMicro), 0n)
+          this.previousTotalMicro = this.displaySnapshot.totalMicro != null ? BigInt(this.displaySnapshot.totalMicro) : this.data.utxos.filter((u) => !u.spentHeight && !u.reserved).reduce((sum, u) => sum + BigInt(u.valueMicro), 0n)
+          this.previousAvailableMicro = this.displaySnapshot.availableMicro != null ? BigInt(this.displaySnapshot.availableMicro) : spendable(this.data.utxos, null, this.data.lastSafeScannedHeight).reduce((sum, u) => sum + BigInt(u.valueMicro), 0n)
+          this.data.historySnapshot ??= { history: this.data.history, totalMicro: String(this.previousTotalMicro), availableMicro: String(this.previousAvailableMicro) }
         }
       } else if (create) {
         const wallet = await createWallet()
@@ -174,6 +187,13 @@ export class TariWallet {
     this.check()
     if (this.needsPassword) return
     if (!this.persisted && !strict) return
+    if (this.known && !this.syncing && data.historySnapshot) {
+      const reserved = new Set(data.history.filter(tx => tx.status === 'pending').flatMap(tx => tx.inputCommitments || []))
+      const inputs = data.utxos.map(u => ({ ...u, reserved: reserved.has(u.commitmentHex) }))
+      const total = inputs.filter(u => !u.spentHeight && !u.reserved).reduce((n, u) => n + BigInt(u.valueMicro), 0n)
+      const available = spendable(inputs, null, this.tipHeight).reduce((n, u) => n + BigInt(u.valueMicro), 0n)
+      data.historySnapshot = { history: data.history, totalMicro: String(total), availableMicro: String(available) }
+    }
     try { this.revision = await storage.saveWatchWallet(this.userId, wallet, data, this.sealedSpend, this.revision) } catch (e) {
       if (e.message === 'tari.storageConflict') {
         this.conflicted = true
@@ -193,6 +213,7 @@ export class TariWallet {
   }
 
   refresh () {
+    if (globalThis.document?.hidden) return
     if (!this.wallet || this.scanning || this.busy || this.life.signal.aborted) return this.scanning
     this.scanning = this.runScan().finally(() => { this.scanning = null })
     this.refreshL2()
@@ -203,14 +224,30 @@ export class TariWallet {
     if (this.l2Refresh) return this.l2Refresh
     this.l2Refresh = (async () => {
       try {
+        const identity = this.data.ootle?.componentAddress
+        const pending = this.l2Activity.filter(entry => entry.direction === 'out' && entry.status === 'pending' && entry.txId)
+        if (identity && pending.length) {
+          const start = (this.l2SettlementOffset || 0) % pending.length
+          const settled = await settleL2Activity([...pending.slice(start), ...pending.slice(0, start)].slice(0, 5), this.life.signal)
+          this.l2SettlementOffset = start + 5
+          if (!this.life.signal.aborted && this.data.ootle?.componentAddress === identity && settled.size) {
+            this.l2Activity = this.l2Activity.map(entry => entry.direction === 'out' && entry.status === 'pending' && settled.has(entry.txId)
+              ? { ...entry, status: settled.get(entry.txId) } : entry)
+            this.data.ootle.activityV1 = this.l2Activity
+            this.emit()
+            await this.scanning
+            if (!this.life.signal.aborted && this.data.ootle?.componentAddress === identity && !this.scanning && !this.busy) await this.persist()
+          }
+        }
         this.l2Burns = await tickBridge({
           userId: this.userId, utxos: this.data.utxos, tipHeight: this.tipHeight,
           account: this.l2Account, publicKeyHex: this.data.ootle?.publicKeyHex, signal: this.life.signal,
           canClaim: account => this.l2Account === account && Date.now() < this.spendExpiresAt
         })
         if (this.l2Account) {
-          const balances = await fetchL2Balances(this.l2Account)
-          if (!this.life.signal.aborted) {
+          const account = this.l2Account
+          const balances = await fetchL2Balances(account)
+          if (!this.life.signal.aborted && this.l2Account === account) {
             this.data.ootle = {
               ...(this.data.ootle || {}),
               cachedTotalMicro: String(balances.totalMicro),
@@ -219,19 +256,23 @@ export class TariWallet {
               cachedAt: Date.now()
             }
             this.l2Error = null
-            if (!this.needsPassword && this.wallet) {
+            this.emit()
+            if (!this.needsPassword && this.wallet && !this.scanning && !this.busy) {
               try { await this.persist() } catch { /* display cache only */ }
             }
           }
-          const account = this.l2Account
-          if (!account) return
+          if (this.l2Account !== account) return
           const deposits = await fetchL2Deposits(account, this.data.ootle?.componentAddress, this.life.signal, entries => {
             if (this.life.signal.aborted || this.l2Account !== account) return
             const known = new Set(this.l2Activity.map(entry => entry.key))
             this.l2Preview = entries.filter(entry => !known.has(entry.key))
-            if (entries.length) this.emit()
+            this.emit()
           })
-          if (!this.life.signal.aborted && this.l2Account === account) this.l2Activity = mergeL2Activity(this.userId, deposits)
+          if (!this.life.signal.aborted && this.l2Account === account) {
+            this.l2Activity = mergeWalletL2Activity(this.l2Activity, deposits)
+            this.data.ootle.activityV1 = this.l2Activity
+            if (!this.scanning && !this.busy) await this.persist()
+          }
         }
       } catch (e) {
         if (!this.life.signal.aborted) this.l2Error = e.message
@@ -261,23 +302,23 @@ export class TariWallet {
       let from = Math.max(birthday, (this.data.lastSafeScannedHeight ?? birthday) - 10)
       if (from > tip.height) from = birthday
       const anchor = this.data.headers[from - 1]
-      if (anchor && (await rpc.header(from - 1, signal)).hash !== anchor) from = birthday
+      if (from > birthday && (!anchor || (await rpc.header(from - 1, signal)).hash !== anchor)) from = birthday
+      const repairFrom = this.data.repairScanFrom ?? repairStart(this.data.history, this.data.utxos, from, birthday)
+      const repairing = this.data.repairScanFrom != null || repairFrom < from
+      if (this.data.repairScanFrom == null) from = repairFrom
       const utxos = this.data.utxos.filter((u) => u.minedHeight < from).map((u) => ({ ...u, spentHeight: u.spentHeight >= from ? null : u.spentHeight }))
       const history = this.data.history.filter((h) => h.direction === 'out' || h.minedHeight < from)
         .map((h) => h.direction === 'out' && h.minedHeight >= from ? { ...h, status: 'pending', minedHeight: null } : h)
-      this.data = { ...this.data, utxos, history, lastSafeScannedHeight: from - 1 }
+      this.data = { ...this.data, utxos, history, lastSafeScannedHeight: from - 1, repairScanFrom: repairing ? Math.min(repairFrom, from) : null }
       this.reserve()
       this.rebuild()
-      await scan({ from, to: tip.height, wallet: this.wallet, detector: pool, signal,
+      await scan({ from, to: tip.height, wallet: this.wallet, detector: pool, signal, bucket: repairing,
         onBlock: async (block, outputs) => {
           signal.throwIfAborted()
+          if (block.height > from && block.previousHash !== this.data.headers[block.height - 1]) throw new Error('tari.syncRequired')
           const spent = new Set(block.inputs)
           const nextUtxos = this.data.utxos.map((u) => spent.has(u.outputHashHex) ? { ...u, spentHeight: block.height, reserved: false } : u)
-          const nextHistory = this.data.history.map((tx) => {
-            const inputs = tx.inputCommitments || []
-            const mined = inputs.length && inputs.every((c) => nextUtxos.some((u) => u.commitmentHex === c && u.spentHeight === block.height))
-            return tx.status === 'pending' && mined ? { ...tx, status: 'confirmed', minedHeight: block.height } : tx
-          })
+          const nextHistory = [...this.data.history]
           for (const o of outputs) {
             if (nextUtxos.some((u) => u.commitmentHex === o.raw.commitmentHex)) continue
             nextUtxos.push({ ...o.raw, valueMicro: o.valueMicro, minedHeight: block.height })
@@ -289,33 +330,34 @@ export class TariWallet {
           const headers = { ...this.data.headers, [block.height]: block.hash }
           for (const key of Object.keys(headers)) if (Number(key) < block.height - 12) delete headers[key]
           const next = { ...this.data, utxos: nextUtxos, history: nextHistory, headers, lastSafeScannedHeight: block.height }
-          await this.persist(next)
+          if (block.height % 50 === 0) await this.persist(next)
           signal.throwIfAborted()
           this.data = next
           this.reserve()
-          this.rebuild()
-          this.emit()
+          if (block.height % 50 === 0) this.emit()
         } })
       if (this.data.headers[tip.height] !== tip.hash) throw new Error('tari.syncRequired')
-      const byCommitment = new Map(this.data.utxos.map(output => [output.commitmentHex, output]))
-      let reconciled = false
-      const historyAtTip = this.data.history.map(tx => {
-        if (tx.direction !== 'out' || tx.status !== 'pending') return tx
-        const inputs = tx.inputCommitments || []
-        const spentHeight = byCommitment.get(inputs[0])?.spentHeight
-        const changeHeight = byCommitment.get(tx.changeCommitmentHex)?.minedHeight
-        const minedHeight = changeHeight ?? (spentHeight != null && inputs.every(key => byCommitment.get(key)?.spentHeight === spentHeight) ? spentHeight : null)
-        if (minedHeight == null || minedHeight > tip.height) return tx
-        reconciled = true
-        return { ...tx, status: 'confirmed', minedHeight }
-      })
-      if (reconciled) {
-        const next = { ...this.data, history: historyAtTip }
-        await this.persist(next)
+      const checkedFrom = this.data.repairScanFrom ?? from
+      let historyAtTip = reconcileSends(this.data.history, this.data.utxos, checkedFrom, tip.height)
+      const candidates = historyAtTip.filter(tx => tx.status === 'pending' && tx.unverifiedSpend && tx.kernel)
+      const start = (this.kernelLookupOffset || 0) % (candidates.length || 1)
+      const kernels = new Map()
+      for (const tx of [...candidates.slice(start), ...candidates.slice(0, start)].slice(0, 5)) {
+        const height = await rpc.minedKernelHeight(tx.kernel, tip.height, signal).catch(() => null)
         signal.throwIfAborted()
-        this.data = next
-        this.reserve()
+        if (height != null) kernels.set(tx.id, height)
       }
+      this.kernelLookupOffset = start + 5
+      if (kernels.size) historyAtTip = reconcileSends(historyAtTip, this.data.utxos, checkedFrom, tip.height, kernels)
+      this.data = { ...this.data, history: historyAtTip, repairScanFrom: null }
+      this.reserve()
+      const total = this.data.utxos.filter(u => !u.spentHeight && !u.reserved).reduce((n, u) => n + BigInt(u.valueMicro), 0n)
+      const available = spendable(this.data.utxos, null, tip.height).reduce((n, u) => n + BigInt(u.valueMicro), 0n)
+      this.data.historySnapshot = { history: historyAtTip, totalMicro: String(total), availableMicro: String(available) }
+      await this.persist()
+      signal.throwIfAborted()
+      this.rebuild()
+      if (this.data.lastSafeScannedHeight !== tip.height) throw new Error('tari.syncRequired')
       this.known = true
     } catch (e) { if (!signal.aborted) this.syncError = e.message } finally {
       pool.dispose()
@@ -505,7 +547,7 @@ export class TariWallet {
       if (!imported) throw new Error('tari.invalidBackup')
       const same = this.data.address === imported.address
       const data = { ...empty(), address: imported.address, birthdayMs: same && this.data.birthdayMs != null ? Math.min(this.data.birthdayMs, imported.birthdayMs) : imported.birthdayMs,
-        backupExportedAt: same ? this.data.backupExportedAt : null, history: same ? this.data.history.filter((h) => h.direction === 'out') : [] }
+        backupExportedAt: same ? this.data.backupExportedAt : null, history: same ? this.data.history.filter((h) => h.direction === 'out') : [], ootle: same ? this.data.ootle : null }
       if (!this.storageUnavailable) this.revision = await storage.saveWatchWallet(this.userId, imported.wallet, data, imported.sealedSpend, this.revision)
       this.lockSpend()
       this.legacyWallet?.free()
@@ -514,11 +556,13 @@ export class TariWallet {
       this.wallet = imported.wallet
       this.pendingImport = null
       this.data = data
+      this.l2Activity = data.ootle?.activityV1 || []
       this.sealedSpend = imported.sealedSpend
       this.needsPassword = false
       this.persisted = !this.storageUnavailable
       this.known = false
-      if (!same) this.previousTotalMicro = this.previousAvailableMicro = null
+      this.displaySnapshot = null
+      this.previousTotalMicro = this.previousAvailableMicro = null
       } finally { this.committing = false }
     })
   }
@@ -539,10 +583,12 @@ export class TariWallet {
       this.needsPassword = false
       this.cancelImport()
       this.data = empty()
+      this.l2Activity = []
       this.revision = null
       this.known = false
       this.previousTotalMicro = null
       this.previousAvailableMicro = null
+      this.displaySnapshot = null
     })
   }
 
@@ -564,10 +610,13 @@ export class TariWallet {
           this.check()
           if (this.l2Account !== account || Date.now() >= this.spendExpiresAt) throw new Error('tari.lockExpired')
         })
-        this.l2Activity = recordL2Activity(this.userId, {
+        this.l2Activity = mergeWalletL2Activity(this.l2Activity, [{
+          id: crypto.randomUUID(), createdAt: Date.now(),
           kind: 'send', direction: 'out', status: 'pending', amountMicro: review.amountMicro.toString(),
           recipient: review.recipient, txId: result.transactionId, source: result.source
-        })
+        }])
+        this.data.ootle.activityV1 = this.l2Activity
+        await this.persist()
         this.refreshL2()
         return result
       } finally {
@@ -609,7 +658,7 @@ export class TariWallet {
       } finally { this.lockSpend() }
       this.check()
       const burnId = crypto.randomUUID()
-      const tx = { id: crypto.randomUUID(), family: 'tari', network: 'mainnet', symbol: 'XTM', direction: 'out', status: 'pending', createdAt: Date.now(),
+      const tx = { id: crypto.randomUUID(), family: 'tari', network: 'mainnet', symbol: 'XTM', direction: 'out', status: 'pending', repairChecked: true, kernel: kernelIdentity(built.json), createdAt: Date.now(),
         kind: 'burn', burnId, amountMicro: review.amountMicro.toString(), feeMicro: built.feeMicro.toString(),
         changeValueMicro: built.changeValueMicro, changeCommitmentHex: built.changeCommitmentHex,
         inputCommitments: review.inputs.map((i) => i.commitmentHex) }
@@ -621,7 +670,7 @@ export class TariWallet {
       this.l2Burns = upsertBurn(this.userId, record)
       // Reserve before the request: a timeout or tab close does not prove rejection.
       const next = { ...this.data, history: [...this.data.history, tx] }
-      await this.persist(next, this.persisted)
+      await this.persist(next, true)
       this.data = next
       this.reserve()
       try { await rpc.broadcast(built.json, this.life.signal) } catch (e) {
@@ -685,12 +734,12 @@ export class TariWallet {
         if (Date.now() >= this.spendExpiresAt) throw new Error('tari.lockExpired')
       } finally { this.lockSpend() }
       this.check()
-      const tx = { id: crypto.randomUUID(), family: 'tari', network: 'mainnet', symbol: 'XTM', direction: 'out', status: 'pending', createdAt: Date.now(),
+      const tx = { id: crypto.randomUUID(), family: 'tari', network: 'mainnet', symbol: 'XTM', direction: 'out', status: 'pending', repairChecked: true, kernel: kernelIdentity(signed.json), createdAt: Date.now(),
         amountMicro: review.amountMicro.toString(), feeMicro: signed.feeMicro, recipient: review.recipient,
         changeValueMicro: signed.changeValueMicro, changeCommitmentHex: signed.changeCommitmentHex, inputCommitments: review.inputs.map((i) => i.commitmentHex) }
       // Reserve before the request: a timeout or tab close does not prove rejection.
       const next = { ...this.data, history: [...this.data.history, tx] }
-      await this.persist(next, this.persisted)
+      await this.persist(next, true)
       this.data = next
       this.reserve()
       try { await rpc.broadcast(signed.json, this.life.signal) } catch (e) {

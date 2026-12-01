@@ -4,12 +4,45 @@ import { loadOotle } from './loader.js'
 import { decodeSubstate, decodeVaultEvent } from './codec.js'
 import { loadReceiptCache, previewReceiptActivity } from './receipt-cache.js'
 import { OOTLE_CACHE_PUBLIC_KEY, OOTLE_CACHE_URL } from '../faucet.js'
+import { responseJson } from '../limits.js'
 
 const LIMIT = 50
 const EVENT_PAGE = 100
 const EVENT_PAGES = 5
 const RECENT_PAGES = 2
 const key = (userId) => `${ACTIVITY_CACHE_PREFIX}${userId}`
+
+export async function settleL2Activity (entries, signal) {
+  const settled = new Map()
+  for (const entry of entries) {
+    if (signal.aborted) break
+    if (entry.direction !== 'out' || entry.status !== 'pending' || !/^[a-zA-Z0-9_-]{1,128}$/.test(entry.txId || '')) continue
+    try {
+      const response = await fetch(`${externalUrls.tariOotleIndexer}/transactions/${entry.txId}/result?include_proof=false`, {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]), redirect: 'error', credentials: 'omit'
+      })
+      if (!response.ok) { await response.body?.cancel(); continue }
+      const { result } = await responseJson(response)
+      const decision = result?.Finalized?.final_decision
+      if (decision === 'Commit') settled.set(entry.txId, 'confirmed')
+      else if (decision?.Abort != null || typeof result?.Rejected?.details === 'string') settled.set(entry.txId, 'failed')
+    } catch { /* an unavailable indexer does not settle an intent */ }
+  }
+  return settled
+}
+
+export function mergeWalletL2Activity (current, entries) {
+  const known = new Map(current.map(entry => [entry.key || entry.txId || entry.id, entry]))
+  const outgoing = new Set(current.filter(entry => entry.direction === 'out' && entry.txId).map(entry => entry.txId))
+  for (const entry of entries) {
+    if (entry.direction === 'in' && outgoing.has(entry.txId)) continue
+    const id = entry.key || entry.txId || entry.id
+    if (id) known.set(id, { ...known.get(id), ...entry, id: entry.id || id })
+  }
+  const list = [...known.values()].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
+  return list.filter(entry => entry.direction === 'out' && entry.status === 'pending')
+    .concat(list.filter(entry => entry.direction !== 'out' || entry.status !== 'pending').slice(0, LIMIT))
+}
 
 export function readL2Activity (userId) {
   try {

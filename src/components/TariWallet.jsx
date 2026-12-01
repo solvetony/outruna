@@ -177,6 +177,9 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
   const manager = () => state.manager.current
   const isL2 = layer === 'l2'
   const l2 = state.l2 || {}
+  const [historyLimit, setHistoryLimit] = useState(30)
+  useEffect(() => { setHistoryLimit(30) }, [sheet, layer, state.address])
+  const historyEntries = isL2 ? l2.activity || [] : state.history
   const activeAddress = isL2 ? l2.address : state.address
   const layerStorageKey = () => `${LAYER_STORAGE_PREFIX}${manager()?.userId || state.address || ''}`
   useEffect(() => {
@@ -255,7 +258,7 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
       <div className='hero-card'><div className='hero-balance-copy'><p className='hero-label'>{t('wallet.portfolio')}</p><strong className='hero-number'>{isL2 ? (l2Total != null ? `${formatMicro(l2Total)} ${t('tari.ootleSymbol')}` : t('tari.unknown')) : fiat}</strong></div>
         {isL2
           ? <p className='portfolio-value-note'>{l2.unlocked ? l2Fiat : t('tari.l2CachedBalanceNote')}</p>
-          : (state.syncing || !state.displayKnown || price?.usd == null) && <p className='portfolio-value-note'>{t(`walletFeedback.${state.syncing && state.displayKnown ? 'refreshing' : state.displayKnown ? 'unavailable' : 'unknown'}`)}</p>}
+          : (!state.known || price?.usd == null) && <p className='portfolio-value-note'>{state.displayKnown && !state.known ? t(state.syncing ? 'walletFeedback.refreshing' : 'tari.syncError') : t(`walletFeedback.${state.displayKnown ? 'unavailable' : 'unknown'}`)}</p>}
         <div className='hero-wallet-row'><div className='hero-account-control'>
           <button className='hero-network-trigger' onClick={() => setPicker(!picker)} aria-label={t('wallet.switchNetwork')} aria-expanded={picker}><TariIcon className='network-logo network-logo-md' /></button>
           <span className='hero-account-address' title={activeAddress}>{isL2 ? (l2.address ? formatAddress(l2.address, 8, 6) : t('tari.unknown')) : state.initialized ? formatAddress(state.address, 8, 6) : t(state.busy ? 'tari.preparing' : 'tari.notInitialized')}</span>
@@ -310,10 +313,10 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
       {sheet === 'send' && (isL2
         ? <L2Send state={state} onClose={close} errorText={errorText} onSuccess={() => showFeedback(t('tari.sent'), 2000)} />
         : <Send state={state} onClose={close} errorText={errorText} onSuccess={() => showFeedback(t('tari.sent'), 2000)} />)}
-      {sheet === 'history' && <>{!(isL2 ? l2.activity || [] : state.history).length && <p>{t('tari.emptyHistory')}</p>}{(isL2 ? [...(l2.activity || [])] : [...state.history]).reverse().map((tx) => <article className='tari-history' key={tx.id}>
-        <Row label={t(`tari.${tx.direction}`)}>{formatMicro(tx.amountMicro)} {t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</Row><Row label={t(`tari.${tx.status}`)}>{tx.createdAt == null ? t('tari.unavailable') : new Date(tx.createdAt).toLocaleString()}</Row>
+      {sheet === 'history' && <>{!isL2 && !state.known && <p role='status'>{t(sync)}</p>}{!historyEntries.length && <p>{t('tari.emptyHistory')}</p>}{[...historyEntries].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0)).slice(0, historyLimit).map((tx) => <article className='tari-history' key={tx.id || tx.key}>
+        <Row label={t(`tari.${tx.direction}`)}>{formatMicro(tx.amountMicro)} {t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</Row><Row label={t(`tari.${tx.unverifiedSpend && tx.status === 'pending' ? 'unverifiedSpend' : tx.status}`)}>{tx.createdAt == null ? t('tari.unavailable') : new Date(tx.createdAt).toLocaleString()}</Row>
         {tx.recipient && <p className='tari-address'>{tx.recipient}</p>}{tx.feeMicro != null && <Row label={t('tari.fee')}>{formatMicro(tx.feeMicro)} {t(isL2 ? 'tari.ootleSymbol' : 'tari.symbol')}</Row>}{tx.minedHeight != null && <Row label={t('tari.height')}>{tx.minedHeight}</Row>}
-      </article>)}</>}
+      </article>)}{historyEntries.length > historyLimit && <button type='button' className='wallet-button wallet-button--secondary' onClick={() => setHistoryLimit(limit => limit + 30)}>{t('nav.more')}</button>}</>}
     </Sheet>}
   </>
 }

@@ -62,7 +62,7 @@ export const tariMessages = {
   pruned: 'This Tari node cannot provide the full recovery history. Retry later without clearing your wallet.',
   workerError: 'Tari worker unavailable.', busy: 'Please wait for the current operation.',
   history: 'Tari history', emptyHistory: 'No Tari transactions found yet.', in: 'Received', out: 'Sent',
-  pending: 'Pending', confirmed: 'Confirmed', failed: 'Failed', height: 'Mined height',
+  pending: 'Pending', unverifiedSpend: 'Inputs spent; send unverified', confirmed: 'Confirmed', failed: 'Failed', height: 'Mined height',
   details: 'Tari asset details', decimals: 'Decimals', type: 'Type', nativeAsset: 'Native asset', price: 'Price', sync: 'Sync', backup: 'Backup status',
   unavailable: 'n/a', generalError: 'Unable to complete this Tari action. Retry without clearing your wallet.',
   localWarning: 'Encrypted local storage is for this device only. Clearing site data removes local access. Keep your encrypted backup file and password.',

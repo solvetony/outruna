@@ -42,7 +42,8 @@ test('cached and direct scans advance the same partial-range checkpoint and fall
     blocks: async (from, to) => { fallback++; return rows.slice(from - 100, to - 99) },
     header: async height => ({ hash: mode === 'fork' ? hash(1) : hash(height) })
   }
-  t.mock.method(globalThis, 'fetch', async url => String(url).includes('/ipfs/')
+  const bucketPath = `https://bucket.example/100-149/${range.sha256}.json.gz`
+  t.mock.method(globalThis, 'fetch', async url => (String(url).includes('/ipfs/') || String(url) === bucketPath)
     ? new Response(mode === 'outage' ? null : bytes, { status: mode === 'outage' ? 503 : 200 })
     : Response.json(envelope({ revision })))
   async function run (client) {
@@ -52,6 +53,8 @@ test('cached and direct scans advance the same partial-range checkpoint and fall
     return { inputs, checkpoint }
   }
   const expected = await run(rpc)
+  assert.deepEqual(await run(cacheClient(rpc, 'https://bucket.example/manifest.json', key, true)), expected)
+  assert.equal(fallback, 1)
   for (mode of ['hit', 'outage', 'fork', 'rollback']) {
     if (mode === 'rollback') revision = 1
     const before = fallback

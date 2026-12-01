@@ -79,7 +79,7 @@ export async function fetchCacheBytes (url, limit, signal) {
     return read(response.body, limit)
 }
 
-export function cacheClient (rpc, url, key) {
+export function cacheClient (rpc, url, key, bucket = false) {
   if (!url || !key) return rpc
   let manifest
   return { ...rpc, async blocks (from, to, signal) {
@@ -97,7 +97,8 @@ export function cacheClient (rpc, url, key) {
       const current = await manifest
       const range = current?.expiresAt > Date.now() && current.ranges.find(r => r.from <= from && r.to >= to)
       if (range) {
-        const bytes = await fetchCacheBytes(CACHE_GATEWAY_URL + range.cid, 4 * 1024 * 1024, signal)
+        const batchUrl = bucket ? new URL(`${range.from}-${range.to}/${range.sha256}.json.gz`, url) : CACHE_GATEWAY_URL + range.cid
+        const bytes = await fetchCacheBytes(batchUrl, 4 * 1024 * 1024, signal)
         const blocks = await decodeBatch(bytes, range)
         const anchor = await rpc.header(to, signal)
         if (anchor.hash !== blocks[to - range.from].hash) throw new Error('Cache fork')

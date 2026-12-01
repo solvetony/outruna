@@ -168,6 +168,18 @@ export async function hydrate (block, owned, signal) {
   })
 }
 
+export async function minedKernelHeight (kernel, tipHeight, signal) {
+  if (!/^[a-f0-9]{64}$/i.test(kernel?.nonce) || !/^[a-f0-9]{64}$/i.test(kernel?.signature)) return null
+  const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)])
+  const query = new URLSearchParams({ excess_sig_nonce: kernel.nonce, excess_sig_sig: kernel.signature })
+  const result = await request(`${externalUrls.tariRpc}/transactions?${query}`, { signal: bounded, delays: [] })
+  if (result.location !== 'Mined') return null
+  const height = integer(result.mined_height)
+  if (height > tipHeight) return null
+  const anchor = await header(height, bounded)
+  return anchor.hash === bytesHex(result.mined_header_hash, 32) ? height : null
+}
+
 export async function broadcast (json, signal) {
   const j = await request(api.tariBroadcast, { signal, body: { jsonrpc: '2.0', id: '1', method: 'submit_transaction', params: { transaction: JSON.parse(json), version: 2 } } })
   if (j?.result === 'ACCEPTED' || j?.result?.accepted === true) return

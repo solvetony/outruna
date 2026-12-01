@@ -233,7 +233,7 @@ test('unconfirmed change is reported separately from the wallet balance', async 
   } finally { await manager.dispose() }
 })
 
-test('wallet manager scans, resumes, confirms spends and keeps rejected inputs spendable', async () => {
+test('wallet manager scans, resumes, and does not confirm a pending send from spent inputs alone', async () => {
   const original = globalThis.fetch
   let latestState
   const manager = new TariWallet('scan-lifecycle', (state) => { latestState = state })
@@ -294,6 +294,7 @@ test('wallet manager scans, resumes, confirms spends and keeps rejected inputs s
     await manager.send(review)
     assert.equal(manager.data.history.at(-1).status, 'pending')
     assert.equal(manager.data.utxos[0].reserved, true)
+    const pendingId = manager.data.history.at(-1).id
     tipHeight = 21
     const previousBalance = manager.previousTotalMicro
     const syncing = manager.refresh()
@@ -302,7 +303,7 @@ test('wallet manager scans, resumes, confirms spends and keeps rejected inputs s
     assert.equal(latestState.displayTotalMicro, previousBalance)
     await syncing
     assert.equal(latestState.displayTotalMicro, latestState.totalMicro)
-    assert.equal(manager.data.history.at(-1).status, 'confirmed')
+    assert.equal(manager.data.history.find(tx => tx.id === pendingId).status, 'pending')
     assert.equal(manager.data.utxos[0].spentHeight, 21)
     assert.equal(manager.handles.size, 0)
     assert.equal(manager.data.lastSafeScannedHeight, 21)
@@ -312,7 +313,7 @@ test('wallet manager scans, resumes, confirms spends and keeps rejected inputs s
       { id: 'unresolved', direction: 'out', status: 'pending' }
     )
     await manager.refresh()
-    assert.equal(manager.data.history.find(tx => tx.id === 'recovered').status, 'confirmed')
+    assert.equal(manager.data.history.find(tx => tx.id === 'recovered').status, 'pending')
     assert.equal(manager.data.history.find(tx => tx.id === 'unresolved').status, 'pending')
     assert.equal(manager.data.utxos.length, 1)
   } finally { manager.dispose(); globalThis.fetch = original }
