@@ -2,9 +2,9 @@
 
 Outruna is a compact wallet for six EVM networks and Tari Mainnet (XTM L1), available in Telegram and on the web. Sign in with Telegram or email to access your Privy EVM wallet; the separate Tari wallet is created and signed locally in your browser.
 
-Send and receive assets on supported networks, swap supported EVM assets, use a hosted Gas Account when eligible, and access the Russian-language stablecoin-to-fiat P2P feature.
+Send and receive assets on supported networks, swap supported EVM assets, use a hosted Gas Account when eligible, and access worldwide fiat exchange through Peer.xyz where supported, or operator-assisted stablecoin payouts in the Russian-language flow.
 
-The Tari Faucet tab offers a random 0.5–1 XTM every 24 hours after authentication and Turnstile verification. Faucet funding and payout history are public. See [faucet setup and privacy](docs/tari-faucet.md).
+The Tari Faucet tab offers a random 0.5–1 XTM every 24 hours after authentication and Turnstile verification. Faucet funding and payout history are public. During a faucet wallet rebuild, the page shows scan progress and checks status more frequently while the service is busy. See [faucet setup and privacy](docs/tari-faucet.md).
 
 ## Try Outruna
 
@@ -16,11 +16,13 @@ The Tari Faucet tab offers a random 0.5–1 XTM every 24 hours after authenticat
 
 - **Simple onboarding:** Telegram OAuth in Telegram or email sign-in elsewhere.
 - **Account-based EVM access:** use the Telegram or email account you already protect for your Privy wallet. Tari requires its own encrypted backup file and password for recovery.
-- **Built-in actions:** assets, deposits, withdrawals, swaps, Gas Account, and limited stablecoin P2P are in one mobile-first interface.
+- **Built-in actions:** assets, deposits, withdrawals, swaps, Gas Account, worldwide Peer.xyz fiat exchange where supported, and limited Russian-language stablecoin P2P are in one mobile-first interface.
 - **Smaller dapp attack surface:** Outruna intentionally does not expose a general wallet connection for third-party Web3 sites. That removes a common phishing and malicious-signing path, but it does not eliminate all wallet risk.
 - **Focused token support:** native assets and a curated token list, mainly major assets and stablecoins. Users can add custom ERC-20 tokens for visibility after reviewing them.
 - **Six supported EVM networks:** Ethereum, Base, Polygon, Optimism, Avalanche, and Arbitrum.
 - **Tari Mainnet (XTM L1):** a separate browser wallet for XTM deposits, withdrawals, balance scanning, and history.
+- **Ootle L2 (TARI):** send and receive TARI, view Ootle activity, and bridge XTM from Tari L1.
+- **Tari L1 Faucet:** eligible authenticated users can request 0.5–1 XTM every 24 hours.
 
 ## Product & Investor Briefings
 
@@ -53,6 +55,7 @@ Open-source status also differs. Outruna is published under the MIT License in t
 - Gas Account support for eligible transactions when native gas is insufficient.
 - Custom token discovery, contract details, price/logo lookup, and suspicious-token acknowledgement.
 - Localized interface: English, Russian, Bengali, German, Spanish, Hindi, and Chinese.
+- Worldwide powered fiat exchange, subject to supported markets, currencies, payment methods, and availability.
 - Limited operator-assisted P2P stablecoin-to-fiat payouts. P2P is currently available only when the interface language is Russian and remains restricted to supported stablecoins, networks, and amount limits.
 
 ## Tari Mainnet / XTM L1
@@ -65,7 +68,9 @@ Tari recovery uses a password-protected downloadable `.backup` file instead of a
 
 **Telegram or email login alone cannot recover Tari on a new device. Keep the `.backup` file and its password; Outruna cannot reset that password.** The encrypted local browser copy makes reopening convenient on the same device, but clearing browser or site data removes that local access. An exported status only means the download started, so check that you kept the file.
 
-The same Tari wallet also carries an Ootle L2 layer, shown as the **Ootle (TARI)** tab beside **Tari L1 (XTM)**. Both layers derive from the same backup file and password. Ootle shows the `otl_…` receive address and TARI balance, sends TARI, and tracks moves from L1: burning XTM to the wallet's own Ootle account is claimable as TARI after 785 L1 confirmations (about 26 hours), automatically while the wallet is unlocked. L2 spending is unlocked with the same Tari password window as L1.
+The same Tari wallet also carries an Ootle L2 layer, shown as the **Ootle (TARI)** tab beside **Tari L1 (XTM)**. Both layers derive from the same backup file and password. Ootle shows the `otl_…` receive address and TARI balance, sends TARI, and tracks moves from L1: burning XTM to the wallet's own Ootle account is claimable as TARI after 785 L1 confirmations (about 26 hours), automatically while the wallet is unlocked. L2 spending is unlocked with the same Tari password window as L1. Ootle activity can load a signed historical receipt cache from 4EVERLAND for a quick provisional view, then reconciles against the live indexer; balances and spending remain live.
+
+For faster L1 history scans, Outruna can read signed, verified historical block batches from 4EVERLAND and falls back to Tari RPC for uncached or recent blocks. Each completed scan batch updates an encrypted device-local checkpoint, allowing a suspended Telegram WebView to resume. On opening or resuming the wallet, pending L1 sends are reconciled against chain evidence; History separates sent, received, and pending activity and marks old unresolved sends as stale without releasing their reserved inputs.
 
 See [Tari recovery and deployment notes](docs/tari.md) for the backup format, security limits, and fixed broadcast proxy requirement.
 
