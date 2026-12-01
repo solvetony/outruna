@@ -6,7 +6,7 @@ import { VITE_TARI_CACHE_PUBLIC_KEY, VITE_TARI_CACHE_URL } from './faucet.js'
 export async function scan ({ from, to, wallet, detector, signal, onBlock, client = rpc, bucket = false }) {
   let safe = from - 1
   const configured = client === rpc && VITE_TARI_CACHE_URL && VITE_TARI_CACHE_PUBLIC_KEY
-  if (configured) client = cacheClient(rpc, VITE_TARI_CACHE_URL, VITE_TARI_CACHE_PUBLIC_KEY, bucket)
+  if (configured) client = cacheClient(rpc, VITE_TARI_CACHE_URL, VITE_TARI_CACHE_PUBLIC_KEY, bucket, to)
   let start = from
   let pending
   while (start <= to) {
@@ -17,6 +17,7 @@ export async function scan ({ from, to, wallet, detector, signal, onBlock, clien
     const nextStart = end + 1
     const nextEnd = Math.min(to, configured ? Math.floor(nextStart / 50) * 50 + 49 : nextStart + 49)
     pending = nextStart <= to ? client.blocks(nextStart, nextEnd, signal) : null
+    pending?.catch(() => {})
     for (const block of blocks) {
       signal?.throwIfAborted()
       if (block.height !== safe + 1) throw new Error('tari.rpcData')
