@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { indexedDB } from 'fake-indexeddb'
 import { createWallet, restoreWallet, walletAddress, loadWasm, importOutput, viewFromFull } from '../src/tari/wallet.js'
-import { exportBackup, importBackup, readBackup, validateEnvelope } from '../src/tari/backup.js'
+import { exportBackup, importBackup, readBackup, sealSpend, validateEnvelope } from '../src/tari/backup.js'
 import { loadWallet, saveWallet, removeWallet } from '../src/tari/storage.js'
 import { parseAmount, formatMicro } from '../src/tari/amount.js'
 import { normalizeAddress } from '../src/tari/address.js'
@@ -109,6 +109,24 @@ test('encrypted IndexedDB user isolation, logout reopening, deletion and failed 
     await removeWallet('A'); assert.equal(await loadWallet('A'), null)
     const stillB = await loadWallet('B'); stillB.wallet.free()
   } finally { a.free(); b.free() }
+})
+
+test('Ootle balance refresh rejects a wrong password without unlocking or replacing the balance', async () => {
+  const wallet = await createWallet()
+  const refreshing = []
+  const manager = new TariWallet('ootle-balance-refresh', state => refreshing.push(state.l2.refreshingBalance))
+  try {
+    const address = walletAddress(wallet)
+    const ootle = { cachedTotalMicro: '300', cachedPrivateMicro: '200', cachedAt: 123 }
+    manager.data = { ...manager.data, address, ootle }
+    manager.sealedSpend = await sealSpend({ wallet, userId: manager.userId, address, password })
+    await assert.rejects(manager.refreshL2Balance('wrong password'), /tari.decryptError/)
+    assert.equal(manager.data.ootle, ootle)
+    assert.ok(!manager.spendWallet)
+    assert.equal(manager.l2Account, null)
+    assert.ok(refreshing.includes(true))
+    assert.equal(refreshing.at(-1), false)
+  } finally { wallet.free(); await manager.dispose() }
 })
 
 test('Tari amounts use integers without rounding or Number precision loss', () => {

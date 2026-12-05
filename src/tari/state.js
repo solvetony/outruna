@@ -76,6 +76,7 @@ export class TariWallet {
       syncing: this.syncing, syncError: this.syncError, error: this.error, known: this.known, displayKnown, displayTotalMicro: this.known ? totalMicro : this.previousTotalMicro, tipHeight: this.tipHeight,
       l2: { address: ootle?.address || '', publicKeyHex: ootle?.publicKeyHex || '', componentAddress: ootle?.componentAddress || '', unlocked: !!this.l2Account, error: this.l2Error,
         totalMicro: ootle?.cachedTotalMicro ?? null, privateMicro: ootle?.cachedPrivateMicro ?? null, cachedAt: ootle?.cachedAt ?? null, divisibility: ootle?.cachedDivisibility ?? 6,
+        refreshingBalance: !!this.l2BalanceRefreshing,
         activity: [...this.l2Activity, ...this.l2Preview], burns: this.l2Burns },
       availableMicro, displayAvailableMicro: this.known ? availableMicro : this.previousAvailableMicro, totalMicro, pendingMicro, lockedMicro: totalMined - availableMicro })
   }
@@ -254,13 +255,7 @@ export class TariWallet {
           const account = this.l2Account
           const balances = await fetchL2Balances(account)
           if (!this.life.signal.aborted && this.l2Account === account) {
-            this.data.ootle = {
-              ...(this.data.ootle || {}),
-              cachedTotalMicro: String(balances.totalMicro),
-              cachedPrivateMicro: String(balances.privateMicro),
-              cachedDivisibility: balances.divisibility,
-              cachedAt: Date.now()
-            }
+            this.data.ootle = this.l2BalanceCache(balances)
             this.l2Error = null
             this.emit()
             if (!this.needsPassword && this.wallet && !this.scanning && !this.busy) {
@@ -399,6 +394,43 @@ export class TariWallet {
     this.l2Account = null
     this.l2Preview = []
     this.emit()
+  }
+
+  l2BalanceCache (balances) {
+    return {
+      ...this.data.ootle,
+      cachedTotalMicro: String(balances.totalMicro),
+      cachedPrivateMicro: String(balances.privateMicro),
+      cachedDivisibility: balances.divisibility,
+      cachedAt: Date.now()
+    }
+  }
+
+  async refreshL2Balance (password) {
+    return this.exclusive(async () => {
+      this.l2BalanceRefreshing = true
+      this.emit()
+      try {
+        if (this.needsPassword) throw new Error('tari.lockRequired')
+        const signal = this.operationSignal()
+        const { account, address, publicKeyHex, componentAddress } = await deriveL2Identity(await backup.unsealSpend({
+          sealed: this.sealedSpend, userId: this.userId, address: this.data.address, password, signal
+        }))
+        signal.throwIfAborted()
+        const balances = await fetchL2Balances(account)
+        signal.throwIfAborted()
+        await this.stopScan()
+        await this.l2Refresh
+        signal.throwIfAborted()
+        const data = { ...this.data, ootle: { ...this.l2BalanceCache(balances), address, publicKeyHex, componentAddress } }
+        this.committing = true
+        try {
+          await this.persist(data, this.persisted)
+          this.data = data
+          this.l2Error = null
+        } finally { this.committing = false }
+      } finally { this.l2BalanceRefreshing = false }
+    }).finally(() => this.refresh())
   }
 
   async materializeL2 (backupHex) {

@@ -251,16 +251,21 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
           <img className='wallet-logo-image' src={logoUrl} alt='Outruna logo' />
         </button>
         <div>{logoNameVisible && <span className={`wallet-brand-name ${logoHighlightClass}`}>{t('auth.title')}</span>}
-          <div className='wallet-subtitle'><TariIcon /><span>{t('tari.name')}</span>{state.known && <span className='online-dot' />}</div></div></div>
-        <div className='wallet-header-actions tari-header-actions'><span className={state.syncError ? 'tari-sync tari-sync--error' : 'tari-sync'} role='status'>{syncProgress}</span>
-          <button className='icon-button' onClick={() => manager()?.refresh()} disabled={state.syncing || !state.initialized} aria-label={t('common.refresh')}><RefreshCcw size={18} /></button></div></header>
+          <div className='wallet-subtitle'><TariIcon /><span>{t(isL2 ? 'tari.ootleName' : 'tari.name')}</span>{!isL2 && state.known && <span className='online-dot' />}</div></div></div>
+        <div className='wallet-header-actions tari-header-actions'><span className={!isL2 && state.syncError ? 'tari-sync tari-sync--error' : 'tari-sync'} role='status'>{isL2 ? t(l2.refreshingBalance ? 'walletFeedback.refreshing' : l2.cachedAt ? 'tari.l2BalanceRefreshed' : 'tari.l2BalanceNotRefreshed') : syncProgress}</span>
+          <button className='icon-button' onClick={() => isL2 ? setSheet('refreshBalance') : manager()?.refresh()} disabled={!state.initialized || (isL2 ? state.busy || state.needsPassword : state.syncing)} aria-label={t(isL2 ? 'tari.l2RefreshBalance' : 'common.refresh')}><RefreshCcw size={18} /></button></div></header>
       {showOverview && <><div className='tari-layer-tabs' role='tablist' aria-label={t('tari.title')}>
         <button type='button' role='tab' aria-selected={!isL2} className={`wallet-segment-tab ${!isL2 ? 'active' : ''}`} onClick={() => switchLayer('l1')}>{t('tari.layerL1')}</button>
         <button type='button' role='tab' aria-selected={isL2} className={`wallet-segment-tab ${isL2 ? 'active' : ''}`} onClick={() => switchLayer('l2')}>{t('tari.layerL2')}</button>
       </div>
       <div className='hero-card'><div className='hero-balance-copy'><p className='hero-label'>{t('wallet.portfolio')}</p><strong className='hero-number'>{isL2 ? (l2Total != null ? `${formatMicro(l2Total)} ${t('tari.ootleSymbol')}` : t('tari.unknown')) : fiat}</strong></div>
         {isL2
-          ? <p className='portfolio-value-note'>{l2.unlocked ? l2Fiat : t('tari.l2CachedBalanceNote')}</p>
+          ? <div>
+            {l2.unlocked && <p className='portfolio-value-note'>{l2Fiat}</p>}
+            {l2.privateMicro != null && <p className='portfolio-value-note'>{t('tari.l2PrivateBalance')}: <strong>{formatMicro(l2.privateMicro)} {t('tari.ootleSymbol')}</strong></p>}
+            <p className='portfolio-value-note'>{l2.cachedAt ? <>{t('tari.l2BalanceRefreshed')}: {new Date(l2.cachedAt).toLocaleString()}</> : t('tari.l2BalanceNotRefreshed')}</p>
+            <p className='portfolio-value-note'><em className='tari-refresh-hint'>{t('tari.l2RefreshHint')}</em></p>
+          </div>
           : (!state.known || price?.usd == null) && <p className='portfolio-value-note'>{state.displayKnown && !state.known ? t(state.syncing ? 'walletFeedback.refreshing' : 'tari.syncError') : t(`walletFeedback.${state.displayKnown ? 'unavailable' : 'unknown'}`)}</p>}
         <div className='hero-wallet-row'><div className='hero-account-control'>
           <button className='hero-network-trigger' onClick={() => setPicker(!picker)} aria-label={t('wallet.switchNetwork')} aria-expanded={picker}><TariIcon className='network-logo network-logo-md' /></button>
@@ -287,7 +292,8 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
       </>}
     </>}
     {feedback && <p role='status' className='tari-feedback'>{feedback}</p>}
-    {sheet && <Sheet key={sheet} title={isL2 && sheet === 'receive' ? t('tari.l2Receive') : isL2 && sheet === 'send' ? t('tari.l2Send') : t({ receive: 'tari.receive', send: 'tari.send', history: 'tari.history', settings: 'tari.title', export: 'tari.exportTitle', password: 'tari.changePassword', import: 'tari.import', verify: 'tari.verifyBackup', details: 'tari.details', bridge: 'tari.bridge' }[sheet])} subtitle={sheet === 'details' ? t('tari.network') : null} onClose={close}>
+    {sheet && <Sheet key={sheet} title={isL2 && sheet === 'receive' ? t('tari.l2Receive') : isL2 && sheet === 'send' ? t('tari.l2Send') : t({ receive: 'tari.receive', send: 'tari.send', history: 'tari.history', settings: 'tari.title', export: 'tari.exportTitle', password: 'tari.changePassword', import: 'tari.import', verify: 'tari.verifyBackup', details: 'tari.details', bridge: 'tari.bridge', refreshBalance: 'tari.l2RefreshBalance' }[sheet])} subtitle={sheet === 'details' ? t('tari.network') : null} onClose={close}>
+      {sheet === 'refreshBalance' && <L2BalanceRefresh state={state} onClose={close} errorText={errorText} />}
       {sheet === 'receive' && (isL2
         ? <L2Receive state={state} qr={qr} copy={copy} feedback={feedback} errorText={errorText} />
         : <><div className='deposit-steps'>
@@ -441,6 +447,22 @@ function Remove ({ state, onClose, errorText, compact = false }) {
       if (!confirm) { setConfirm(true); return }
       try { await state.manager.current.remove(); onClose() } catch (e) { setError(errorText(e)) }
     }}><Trash2 size={compact ? 20 : 16} /><span>{t(compact && !confirm ? 'tari.removeAction' : 'tari.remove')}</span></button></>
+}
+
+function L2BalanceRefresh ({ state, onClose, errorText }) {
+  const { t } = useI18n()
+  const [password, setPassword] = useState(''), [show, setShow] = useState(false), [error, setError] = useState('')
+  return <form className='tari-stack' onSubmit={async (event) => {
+    event.preventDefault()
+    if (!password || state.busy) return
+    setError('')
+    setPassword('')
+    try { await state.manager.current.refreshL2Balance(password); onClose() } catch (e) { setError(errorText(e)) }
+  }}>
+    <Password id='tari-l2-refresh-password' label={t('tari.unlockPassword')} value={password} onInput={setPassword} show={show} onToggle={() => setShow(!show)} autoComplete='current-password' />
+    {error && <p className='swap-error' role='alert'>{error}</p>}
+    <button className='wallet-button wallet-button--primary' disabled={!password || state.busy}>{t(state.busy ? 'walletFeedback.refreshing' : 'tari.l2RefreshBalance')}</button>
+  </form>
 }
 
 function L2Receive ({ state, qr, copy, feedback, errorText }) {

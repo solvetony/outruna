@@ -4127,6 +4127,7 @@ button:disabled {
 .tari-file-picker > span { align-items: center; display: flex; gap: 7px; }
 .tari-selected-filename { color: var(--text); overflow-wrap: anywhere; line-height: 1.4; }
 .portfolio-value-note { color: var(--muted); font-size: 12px; line-height: 1.4; margin: 6px 0 0; }
+.tari-refresh-hint { font-weight: 600; }
 .hero-card > .portfolio-value-note { margin-bottom: 8px; }
 .wallet-field-error { color: var(--danger); font-size: 12px; line-height: 1.4; }
 .risk-scroll-note { grid-column: 1 / -1; color: var(--muted); font-size: 12px; line-height: 1.4; margin: 0; }
