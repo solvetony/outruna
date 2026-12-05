@@ -252,7 +252,7 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
         </button>
         <div>{logoNameVisible && <span className={`wallet-brand-name ${logoHighlightClass}`}>{t('auth.title')}</span>}
           <div className='wallet-subtitle'><TariIcon /><span>{t(isL2 ? 'tari.ootleName' : 'tari.name')}</span>{!isL2 && state.known && <span className='online-dot' />}</div></div></div>
-        <div className='wallet-header-actions tari-header-actions'><span className={!isL2 && state.syncError ? 'tari-sync tari-sync--error' : 'tari-sync'} role='status'>{isL2 ? t(l2.refreshingBalance ? 'walletFeedback.refreshing' : l2.cachedAt ? 'tari.l2BalanceRefreshed' : 'tari.l2BalanceNotRefreshed') : syncProgress}</span>
+        <div className='wallet-header-actions tari-header-actions'><span className={!isL2 && state.syncError ? 'tari-sync tari-sync--error' : 'tari-sync'} role='status'>{isL2 ? (l2.refreshingBalance ? t('walletFeedback.refreshing') : null) : syncProgress}</span>
           <button className='icon-button' onClick={() => isL2 ? setSheet('refreshBalance') : manager()?.refresh()} disabled={!state.initialized || (isL2 ? state.busy || state.needsPassword : state.syncing)} aria-label={t(isL2 ? 'tari.l2RefreshBalance' : 'common.refresh')}><RefreshCcw size={18} /></button></div></header>
       {showOverview && <><div className='tari-layer-tabs' role='tablist' aria-label={t('tari.title')}>
         <button type='button' role='tab' aria-selected={!isL2} className={`wallet-segment-tab ${!isL2 ? 'active' : ''}`} onClick={() => switchLayer('l1')}>{t('tari.layerL1')}</button>
