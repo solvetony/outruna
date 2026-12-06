@@ -178,6 +178,24 @@ test('bridge tick claims at depth and records the result', () => withStorage(asy
   })
 }))
 
+test('explicit bridge claim targets only one burn and does not retry an ambiguous submission', () => withStorage(async () => {
+  const userId = 'explicit-claim'
+  upsertBurn(userId, fixture({ id: 'other', outputProof: PROOF }))
+  upsertBurn(userId, fixture({ id: 'selected', outputProof: PROOF }))
+  let calls = 0
+  const account = { claimBurn: async () => { calls++; throw new Error('claim timed out') } }
+  const context = { userId, utxos: [], tipHeight: CLAIM_MIN_CONFIRMATIONS, account, publicKeyHex: PARTS.claimPublicKeyHex, burnId: 'selected' }
+  await withFetch([['/substates/tombstone_', () => json({}, 404)]], async () => {
+    let started
+    const first = await tickBridge({ ...context, onClaiming: records => { started = records[0].status } })
+    assert.equal(started, 'claiming')
+    assert.deepEqual(first.map(r => r.status), ['claiming', 'mined'])
+    const second = await tickBridge(context)
+    assert.equal(second[0].status, 'claiming')
+    assert.equal(calls, 1)
+  })
+}))
+
 test('bridge tick: retryable claim failure backs off, fatal fails, interrupted claim recovers', () => withStorage(async () => {
   const retryId = `retry-${crypto.randomUUID()}`
   upsertBurn(retryId, fixture({ outputProof: PROOF }))

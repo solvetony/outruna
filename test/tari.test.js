@@ -121,6 +121,7 @@ test('Ootle balance refresh rejects a wrong password without unlocking or replac
     manager.data = { ...manager.data, address, ootle }
     manager.sealedSpend = await sealSpend({ wallet, userId: manager.userId, address, password })
     await assert.rejects(manager.refreshL2Balance('wrong password'), /tari.decryptError/)
+    await assert.rejects(manager.claimL2Burn('selected', 'wrong password'), /tari.decryptError/)
     assert.equal(manager.data.ootle, ootle)
     assert.ok(!manager.spendWallet)
     assert.equal(manager.l2Account, null)

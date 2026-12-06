@@ -11,6 +11,7 @@ import { readBackup } from '../tari/backup.js'
 import { verifyBackup, verificationKey } from '../tari/verify-backup.js'
 import { INPUT_LIMITS } from '../tari/limits.js'
 import { LAYER_STORAGE_PREFIX, CLAIM_MIN_CONFIRMATIONS } from '../tari/l2/constants.js'
+import { burnConfirmations, claimEligible } from '../tari/l2/burnStore.js'
 import { passwordStrength } from '../lib/passwordStrength.js'
 import { useEventListener } from '../shared/hooks.js'
 import builtinTokenRegistry from '../../shared/outruna-builtin-tokens.json'
@@ -177,6 +178,8 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
   const manager = () => state.manager.current
   const isL2 = layer === 'l2'
   const l2 = state.l2 || {}
+  const pendingBridge = l2.burns?.some(burn => ['broadcast', 'mined', 'claiming', 'failed'].includes(burn.status))
+  const readyBridge = l2.burns?.find(burn => claimEligible(burn, state.tipHeight, l2.publicKeyHex))
   const [historyLimit, setHistoryLimit] = useState(30)
   const [historyFilter, setHistoryFilter] = useState('out')
   useEffect(() => { setHistoryLimit(30); setHistoryFilter('out') }, [sheet, layer, state.address])
@@ -277,6 +280,7 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
           <div className='hero-wallet-actions'>{[['receive', Plus, 'common.deposit'], ['send', ArrowUpFromLine, 'common.withdraw'], ['history', History, 'common.history']].map(([name, Icon, label]) =>
             <button className='hero-wallet-action' disabled={!state.initialized} onClick={() => setSheet(name === 'send' && state.needsPassword ? 'export' : name)}><Icon size={18} /><span>{t(label)}</span></button>)}</div>
         </div></div>
+      {isL2 && pendingBridge && <button type='button' className='wallet-button wallet-button--secondary' onClick={() => setSheet('bridge')}>{t(readyBridge ? 'tari.bridgeClaimNow' : 'tari.bridge')}</button>}
       {state.error && <p role='alert' className='swap-error'>{errorText({ message: state.error })}</p>}
       {state.initialized && !state.persisted && <aside className='tari-warning' role='alert'><Info size={18} /><div>{t('tari.sessionOnly')}</div></aside>}
       <Warning state={state} onOpen={() => setSheet(state.needsPassword ? 'export' : 'settings')} />
@@ -318,7 +322,7 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
       {sheet === 'export' && <Export state={state} onClose={close} onSuccess={() => setFeedback(t('tari.backupExported'))} errorText={errorText} />}
       {sheet === 'password' && <Export state={state} changePassword onClose={close} onSuccess={() => setFeedback(t('tari.passwordChanged'))} errorText={errorText} />}
       {sheet === 'import' && <Import state={state} onClose={close} errorText={errorText} />}
-      {sheet === 'bridge' && <L2Bridge state={state} onClose={close} errorText={errorText} />}
+      {sheet === 'bridge' && <L2Bridge state={state} claimsOnly={isL2} initialClaimId={isL2 ? readyBridge?.id : null} onClose={close} errorText={errorText} />}
       {sheet === 'send' && (isL2
         ? <L2Send state={state} onClose={close} errorText={errorText} onSuccess={() => showFeedback(t('tari.sent'), 2000)} />
         : <Send state={state} onClose={close} errorText={errorText} onSuccess={() => showFeedback(t('tari.sent'), 2000)} />)}
@@ -531,22 +535,24 @@ function L2Send ({ state, onClose, onSuccess, errorText }) {
     {error && <p role='alert' className='swap-error'>{error}</p>}</>
 }
 
-function L2Bridge ({ state, onClose, errorText }) {
+function L2Bridge ({ state, claimsOnly, initialClaimId, onClose, errorText }) {
   const { t } = useI18n()
   const [amount, setAmount] = useState(''), [review, setReview] = useState(null), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [password, setPassword] = useState(''), [show, setShow] = useState(false)
   const [fee, setFee] = useState(null)
+  const [claimId, setClaimId] = useState(initialClaimId)
   const l2 = state.l2 || {}
   const burns = l2.burns || []
   const statusLabel = (status) => t(`tari.bridgeStatus${status[0].toUpperCase()}${status.slice(1)}`)
   useEffect(() => {
+    if (claimsOnly) return
     let cancelled = false
     state.manager.current.estimate(amount).then((value) => { if (!cancelled) setFee(value) }).catch(() => { if (!cancelled) setFee(null) })
     return () => { cancelled = true }
-  }, [amount, state.availableMicro])
+  }, [amount, state.availableMicro, claimsOnly])
   const action = async (fn) => { if (busy) return; setBusy(true); setError(''); try { await fn() } catch (e) { setError(errorText(e)) } finally { setBusy(false) } }
   return <><div className='deposit-safety-note'><Info size={15} /><span>{t('tari.bridgeBurnNotice')}</span></div>
-    {review ? <><h3>{t('tari.review')}</h3>
+    {!claimsOnly && (review ? <><h3>{t('tari.review')}</h3>
       <Row label={t('tari.amount')}>{formatMicro(review.amountMicro)} {t('tari.symbol')}</Row>
       <Row label={t('tari.fee')}>{formatMicro(review.feeMicro)} {t('tari.symbol')}</Row>
       <Row label={t('tari.total')}>{formatMicro(review.amountMicro + review.feeMicro)} {t('tari.symbol')}</Row>
@@ -566,20 +572,33 @@ function L2Bridge ({ state, onClose, errorText }) {
           ? <p role='status'>{t('tari.syncing')}</p>
           : <button type='button' className='wallet-button wallet-button--secondary' disabled={busy || state.busy} onClick={() => state.manager.current?.refresh()}>{t(state.syncError ? 'tari.retry' : 'common.refresh')}</button>}
         <Row label={t('tari.fee')}>{fee == null ? t('tari.unavailable') : `${formatMicro(fee)} ${t('tari.symbol')}`}</Row>
-        <button className='wallet-button wallet-button--primary' disabled={busy || !state.known || state.syncing || state.availableMicro <= 0n}>{t('tari.review')}</button></form>}
+        <button className='wallet-button wallet-button--primary' disabled={busy || !state.known || state.syncing || state.availableMicro <= 0n}>{t('tari.review')}</button></form>)}
     {error && <p role='alert' className='swap-error'>{error}</p>}
     <h3>{t('tari.history')}</h3>
     {!burns.length && <p>{t('tari.bridgeEmpty')}</p>}
     {burns.map((record) => <article className='tari-history' key={record.id}>
       <Row label={t('tari.amount')}>{formatMicro(record.amountMicro)} {t('tari.symbol')}</Row>
       <Row label={statusLabel(record.status)}>{new Date(record.createdAt).toLocaleString()}</Row>
-      {record.status === 'mined' && record.minedHeight != null && state.tipHeight != null &&
-        <Row label={t('tari.bridgeConfirmations')}>{Math.max(0, state.tipHeight - record.minedHeight + 1)} / {CLAIM_MIN_CONFIRMATIONS}</Row>}
+      {record.status === 'mined' && !record.outputProof && <p>{t('tari.bridgeWaitingProof')}</p>}
+      {record.status === 'mined' && burnConfirmations(record, state.tipHeight) != null &&
+        <Row label={t('tari.bridgeConfirmations')}>{burnConfirmations(record, state.tipHeight)}{record.outputProof ? ` / ${CLAIM_MIN_CONFIRMATIONS}` : ''}</Row>}
       {record.claim && <Row label={t('tari.bridgeStatusClaimed')}>{formatMicro(record.claim.claimedAmount)} {t('tari.ootleSymbol')}</Row>}
       {record.claimedElsewhere && record.claimedMicro != null && <Row label={t('tari.bridgeStatusClaimed')}>{formatMicro(record.claimedMicro)} {t('tari.ootleSymbol')}</Row>}
       {record.lastError && <p role='alert' className='swap-error'>{errorText({ message: record.lastError })}</p>}
-      {state.unlocked && record.status === 'mined' && record.outputProof && record.nextAttemptAt &&
-        <button className='wallet-button wallet-button--secondary' disabled={busy} onClick={() => action(() => state.manager.current.claimL2Burn(record.id))}>{t('tari.bridgeClaimNow')}</button>}
+      {!review && claimEligible(record, state.tipHeight, l2.publicKeyHex) && (claimId === record.id
+        ? <form className='tari-stack' onSubmit={e => {
+          e.preventDefault()
+          if (!password || state.busy) return
+          action(async () => {
+            setPassword('')
+            await state.manager.current.claimL2Burn(record.id, password)
+            setClaimId(null)
+          })
+        }}>
+          <Password id='tari-claim-password' label={t('tari.unlockPassword')} value={password} onInput={setPassword} show={show} onToggle={() => setShow(!show)} autoComplete='current-password' />
+          <button className='wallet-button wallet-button--primary' disabled={busy || state.busy || !password}>{t('tari.bridgeClaimNow')}</button>
+        </form>
+        : <button type='button' className='wallet-button wallet-button--secondary' disabled={busy || state.busy || state.needsPassword} onClick={() => { setPassword(''); setShow(false); setClaimId(record.id) }}>{t('tari.bridgeClaimNow')}</button>)}
     </article>)}</>
 }
 

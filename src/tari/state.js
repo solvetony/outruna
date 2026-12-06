@@ -15,7 +15,7 @@ import { validateL2Recipient, sendTari } from './l2/send.js'
 import { fetchL2Deposits, mergeWalletL2Activity, settleL2Activity } from './l2/activity.js'
 import { buildBurn } from './l2/burn.js'
 import { tickBridge } from './l2/bridge.js'
-import { readBurns, upsertBurn } from './l2/burnStore.js'
+import { claimEligible, readBurns, upsertBurn } from './l2/burnStore.js'
 
 const empty = () => ({ address: '', birthdayMs: null, backupExportedAt: null, lastSafeScannedHeight: null, headers: {}, utxos: [], history: [], ootle: null })
 
@@ -229,6 +229,7 @@ export class TariWallet {
 
   refreshL2 () {
     if (this.l2Refresh) return this.l2Refresh
+    if (this.claimingL2Burn) return
     this.l2Refresh = (async () => {
       try {
         const identity = this.data.ootle?.componentAddress
@@ -741,12 +742,39 @@ export class TariWallet {
     })
   }
 
-  claimL2Burn (burnId) {
-    const record = this.l2Burns.find((r) => r.id === burnId)
-    if (record?.status === 'mined' && record.nextAttemptAt) {
-      this.l2Burns = upsertBurn(this.userId, { ...record, nextAttemptAt: null, failures: 0 })
-    }
-    return this.refreshL2()
+  claimL2Burn (burnId, password) {
+    return this.exclusive(async () => {
+      if (this.needsPassword) throw new Error('tari.lockRequired')
+      this.claimingL2Burn = true
+      const signal = this.operationSignal()
+      try {
+        await this.l2Refresh
+        signal.throwIfAborted()
+        const { account, address, publicKeyHex, componentAddress } = await deriveL2Identity(await backup.unsealSpend({
+          sealed: this.sealedSpend, userId: this.userId, address: this.data.address, password, signal
+        }))
+        const record = readBurns(this.userId).find(r => r.id === burnId)
+        if (!record || !claimEligible(record, this.tipHeight, publicKeyHex)) throw new Error('tari.syncRequired')
+        const expiresAt = Date.now() + 60000
+        this.l2Burns = await tickBridge({
+          burnId, userId: this.userId, utxos: this.data.utxos, tipHeight: this.tipHeight, account, publicKeyHex, signal,
+          canClaim: () => !this.life.signal.aborted && !globalThis.document?.hidden && Date.now() < expiresAt,
+          onClaiming: burns => { this.l2Burns = burns; this.emit() }
+        })
+        this.emit()
+        signal.throwIfAborted()
+        if (this.l2Burns.find(r => r.id === burnId)?.status !== 'claimed') return
+        const balances = await fetchL2Balances(account)
+        await this.stopScan()
+        signal.throwIfAborted()
+        const data = { ...this.data, ootle: { ...this.l2BalanceCache(balances), address, publicKeyHex, componentAddress } }
+        this.committing = true
+        try {
+          await this.persist(data, this.persisted)
+          this.data = data
+        } finally { this.committing = false }
+      } finally { this.claimingL2Burn = false }
+    }).finally(() => this.refresh())
   }
 
   async max () {
