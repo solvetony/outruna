@@ -220,7 +220,7 @@ pnpm test
 
 ## Development
 
-Tari Mainnet queries use `https://rpc.tari.com`; transaction broadcast requires the fixed same-origin `/rpc/tari/mainnet/json_rpc` reverse proxy described in [Tari deployment notes](docs/tari.md). Signing and watch-only scanning use the pinned upstream npm package [@chironbuilder/tari-l1-wasm 6.0.1-pre.2](https://www.npmjs.com/package/@chironbuilder/tari-l1-wasm/v/6.0.1-pre.2). The Ootle L2 layer uses [@chironbuilder/ootle-sdk](https://www.npmjs.com/package/@chironbuilder/ootle-sdk) and [tari-cipherseed](https://www.npmjs.com/package/tari-cipherseed), and queries the Ootle indexer at `https://indexer-a.ootle.tari.com` directly.
+Tari Mainnet queries use `https://rpc.tari.com`; transaction broadcast requires the fixed same-origin `/rpc/tari/mainnet/json_rpc` reverse proxy described in [Tari deployment notes](docs/tari.md). Signing, watch-only scanning and vault rounds use the local `file:../tari-l1-wasm/pkg` package (`6.3.0-vault.1`, WASM SHA-256 `b125455b3156a22ab5f4bdc39bf0c34611431b08d6b7bc2f53b3e11595fb36cb`). The Ootle L2 layer uses [@chironbuilder/ootle-sdk](https://www.npmjs.com/package/@chironbuilder/ootle-sdk) and [tari-cipherseed](https://www.npmjs.com/package/tari-cipherseed), and queries the Ootle indexer at `https://indexer-a.ootle.tari.com` directly.
 
 Requirements: Node.js and pnpm. The frontend calls the configured Outruna API and third-party services, so a local build is not a standalone offline wallet.
 

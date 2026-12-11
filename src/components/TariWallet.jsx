@@ -14,6 +14,7 @@ import { LAYER_STORAGE_PREFIX, CLAIM_MIN_CONFIRMATIONS } from '../tari/l2/consta
 import { burnConfirmations, claimEligible } from '../tari/l2/burnStore.js'
 import { passwordStrength } from '../lib/passwordStrength.js'
 import { useEventListener } from '../shared/hooks.js'
+import { TariVaultSheet } from './TariVault.jsx'
 import builtinTokenRegistry from '../../shared/outruna-builtin-tokens.json'
 
 const TARI_LOGO_URL = builtinTokenRegistry['tari:mainnet'][0].logoUrl
@@ -278,7 +279,9 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
             ? <button key={chain.key} className='chain-pill active' aria-label={chain.name} title={chain.name} onClick={() => setPicker(false)}><TariIcon /></button>
             : <button key={chain.key} className='chain-pill' onClick={() => { setPicker(false); onEvm(chain) }} title={chain.name} aria-label={chain.name}><img className='network-logo network-logo-sm' src={getNetworkLogoUrl(chain.id)} alt='' /></button>)}</div></div>}
           <div className='hero-wallet-actions'>{[['receive', Plus, 'common.deposit'], ['send', ArrowUpFromLine, 'common.withdraw'], ['history', History, 'common.history']].map(([name, Icon, label]) =>
-            <button className='hero-wallet-action' disabled={!state.initialized} onClick={() => setSheet(name === 'send' && state.needsPassword ? 'export' : name)}><Icon size={18} /><span>{t(label)}</span></button>)}</div>
+            <button className='hero-wallet-action' disabled={!state.initialized} onClick={() => setSheet(name === 'send' && state.needsPassword ? 'export' : name)}><Icon size={18} /><span>{t(label)}</span></button>)}
+            {!isL2 && <button className='hero-wallet-action' disabled={!state.initialized} onClick={() => setSheet('vaults')}><ShieldCheck size={18} /><span>{t('tari.vault.vaults')}</span></button>}
+          </div>
         </div></div>
       {isL2 && pendingBridge && <button type='button' className='wallet-button wallet-button--secondary' onClick={() => setSheet('bridge')}>{t(readyBridge ? 'tari.bridgeClaimNow' : 'tari.bridge')}</button>}
       {state.error && <p role='alert' className='swap-error'>{errorText({ message: state.error })}</p>}
@@ -296,7 +299,8 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
       </>}
     </>}
     {feedback && <p role='status' className='tari-feedback'>{feedback}</p>}
-    {sheet && <Sheet key={sheet} title={isL2 && sheet === 'receive' ? t('tari.l2Receive') : isL2 && sheet === 'send' ? t('tari.l2Send') : t({ receive: 'tari.receive', send: 'tari.send', history: 'tari.history', settings: 'tari.title', export: 'tari.exportTitle', password: 'tari.changePassword', import: 'tari.import', verify: 'tari.verifyBackup', details: 'tari.details', bridge: 'tari.bridge', refreshBalance: 'tari.l2RefreshBalance' }[sheet])} subtitle={sheet === 'details' ? t('tari.network') : null} onClose={close}>
+    {sheet && <Sheet key={sheet} title={isL2 && sheet === 'receive' ? t('tari.l2Receive') : isL2 && sheet === 'send' ? t('tari.l2Send') : t({ receive: 'tari.receive', send: 'tari.send', history: 'tari.history', settings: 'tari.title', export: 'tari.exportTitle', password: 'tari.changePassword', import: 'tari.import', verify: 'tari.verifyBackup', details: 'tari.details', bridge: 'tari.bridge', refreshBalance: 'tari.l2RefreshBalance', vaults: 'tari.vault.vaults' }[sheet])} subtitle={sheet === 'details' ? t('tari.network') : null} onClose={close}>
+      {sheet === 'vaults' && <TariVaultSheet userId={manager()?.userId} network={state.network === 'localnet' ? 'localnet' : 'mainnet'} onClose={close} />}
       {sheet === 'refreshBalance' && <L2BalanceRefresh state={state} onClose={close} errorText={errorText} />}
       {sheet === 'receive' && (isL2
         ? <L2Receive state={state} qr={qr} copy={copy} feedback={feedback} errorText={errorText} />

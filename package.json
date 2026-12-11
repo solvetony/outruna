@@ -15,7 +15,7 @@
   },
   "dependencies": {
     "@chironbuilder/ootle-sdk": "^0.7.0",
-    "@chironbuilder/tari-l1-wasm": "6.0.1-pre.2",
+    "@chironbuilder/tari-l1-wasm": "file:../tari-l1-wasm/pkg",
     "@noble/hashes": "2.4.0",
     "@preact/preset-vite": "^2.10.2",
     "@privy-io/react-auth": "^3.35.1",

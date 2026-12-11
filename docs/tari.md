@@ -2,7 +2,7 @@
 
 Tari is a separate wallet family. The six numeric EVM network IDs and Privy provider remain unchanged. `src/tari/` owns the WASM, recovery, storage, scanner and transaction boundary. `src/components/TariWallet.jsx` uses Outruna's existing sheets, navigation styles, QR generator, icons and localization. English Tari messages inherit into all seven supported language dictionaries pending translation review.
 
-Signing and watch-only scanning share the upstream `@chironbuilder/tari-l1-wasm` npm package, pinned to `6.0.1-pre.2` with registry integrity recorded in `pnpm-lock.yaml`. Existing seed backups, private view keys and local wallet records remain compatible; no wallet reset or re-import is required.
+Signing and watch-only scanning share the upstream `@chironbuilder/tari-l1-wasm` package. For vault work the pin is a local `file:` dependency on `../tari-l1-wasm/pkg` (version `6.3.0-vault.1`, WASM SHA-256 `b125455b3156a22ab5f4bdc39bf0c34611431b08d6b7bc2f53b3e11595fb36cb`). Existing seed backups, private view keys and local wallet records remain compatible; no wallet reset or re-import is required.
 
 ## Recovery and local security
 
@@ -103,7 +103,7 @@ Physical Telegram/Android and iOS WebView checks, actual downloaded-file retenti
 ## Sources
 
 - [Tari query service](https://github.com/tari-project/tari/blob/development/base_layer/core/src/base_node/rpc/query_service.rs), protocol behavior only.
-- [Tari WASM 6.0.1-pre.2](https://www.npmjs.com/package/@chironbuilder/tari-l1-wasm/v/6.0.1-pre.2), upstream BSD-3-Clause package for signing and watch-only recovery.
+- Tari WASM `file:../tari-l1-wasm/pkg` (`6.3.0-vault.1`, SHA-256 `3e800f1d…85c`), BSD-3-Clause package for signing, watch-only recovery and vault rounds.
 - [Ootle SDK](https://www.npmjs.com/package/@chironbuilder/ootle-sdk), MIT Ootle (L2) account core: derivation, balances, transfers and burn claims.
 - [tari-cipherseed](https://www.npmjs.com/package/tari-cipherseed), BSD-3-Clause CipherSeed deciphering for the shared L1/L2 seed.
 - [noble-hashes](https://github.com/paulmillr/noble-hashes), browser-compatible scrypt.

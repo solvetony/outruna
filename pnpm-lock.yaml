@@ -25,8 +25,8 @@ importers:
         specifier: ^0.7.0
         version: 0.7.0
       '@chironbuilder/tari-l1-wasm':
-        specifier: 6.0.1-pre.2
-        version: 6.0.1-pre.2
+        specifier: file:../tari-l1-wasm/pkg
+        version: file:../tari-l1-wasm/pkg
       '@noble/hashes':
         specifier: 2.4.0
         version: 2.4.0
@@ -223,8 +223,8 @@ packages:
       '@walletconnect/universal-provider':
         optional: true
 
-  '@chironbuilder/tari-l1-wasm@6.0.1-pre.2':
-    resolution: {integrity: sha512-7NAm7Jw7/g1hSST+3neEbhySksuHQk2j6tH1oL5uM2a/gCcjE7m4OI1u4mAwxw/DwuEGrtsMpsv7D+rmd82P9w==}
+  '@chironbuilder/tari-l1-wasm@file:../tari-l1-wasm/pkg':
+    resolution: {directory: ../tari-l1-wasm/pkg, type: directory}
 
   '@coinbase/cdp-sdk@1.51.1':
     resolution: {integrity: sha512-U/GQIhrezdu94KwkG1Xl3713DHVCTJXT1/K7L3aKyH7dcWv1k7cpaAYX+/3HVSfe/ZiAoMEZ8USKuin39iUexA==}
@@ -3621,7 +3621,7 @@ snapshots:
       '@tari-project/ootle-wasm': 0.57.0
       '@tari-project/ootle-wasm-bor': 0.57.0
 
-  '@chironbuilder/tari-l1-wasm@6.0.1-pre.2': {}
+  '@chironbuilder/tari-l1-wasm@file:../tari-l1-wasm/pkg': {}
 
   '@coinbase/cdp-sdk@1.51.1(bufferutil@4.1.0)(debug@4.4.3)(utf-8-validate@5.0.10)':
     dependencies:
