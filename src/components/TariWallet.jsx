@@ -300,7 +300,7 @@ export function TariWalletUI ({ state, selected, showAssets, showOverview = true
     </>}
     {feedback && <p role='status' className='tari-feedback'>{feedback}</p>}
     {sheet && <Sheet key={sheet} title={isL2 && sheet === 'receive' ? t('tari.l2Receive') : isL2 && sheet === 'send' ? t('tari.l2Send') : t({ receive: 'tari.receive', send: 'tari.send', history: 'tari.history', settings: 'tari.title', export: 'tari.exportTitle', password: 'tari.changePassword', import: 'tari.import', verify: 'tari.verifyBackup', details: 'tari.details', bridge: 'tari.bridge', refreshBalance: 'tari.l2RefreshBalance', vaults: 'tari.vault.vaults' }[sheet])} subtitle={sheet === 'details' ? t('tari.network') : null} onClose={close}>
-      {sheet === 'vaults' && <TariVaultSheet userId={manager()?.userId} network={state.network === 'localnet' ? 'localnet' : 'mainnet'} onClose={close} />}
+      {sheet === 'vaults' && <TariVaultSheet wallet={manager()} userId={manager()?.userId} network={state.network === 'localnet' ? 'localnet' : 'mainnet'} onClose={close} />}
       {sheet === 'refreshBalance' && <L2BalanceRefresh state={state} onClose={close} errorText={errorText} />}
       {sheet === 'receive' && (isL2
         ? <L2Receive state={state} qr={qr} copy={copy} feedback={feedback} errorText={errorText} />

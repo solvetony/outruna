@@ -13,7 +13,7 @@ export function fingerprint (publicKeyHex) {
 }
 
 function hexToBytes (hex) {
-  if (hex.length % 2) throw new Error('tari.multisig.badHex')
+  if (typeof hex !== 'string' || !/^(?:[0-9a-f]{2})+$/i.test(hex)) throw new Error('tari.multisig.badHex')
   const out = new Uint8Array(hex.length / 2)
   for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16)
   return out

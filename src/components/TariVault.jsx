@@ -1,37 +1,17 @@
-import { useEffect, useMemo, useState } from 'preact/hooks'
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks'
 import { useI18n } from '../i18n/index.jsx'
-import { Download, Upload, ShieldCheck, FileJson, Users, Inbox, Radio } from 'lucide-preact'
-import {
-  describePolicy,
-  policyFileName,
-  validatePolicyRecord
-} from '../tari/multisig/policy.js'
-import {
-  downloadJson,
-  envelope,
-  fileNameFor,
-  FILE_KINDS,
-  parseEnvelope,
-  readFileText
-} from '../tari/multisig/files.js'
-import {
-  ACTIONS,
-  emptyVault,
-  markBroadcast,
-  markConfirmed,
-  markReadyToBroadcast,
-  nextAction,
-  policyExport,
-  roundSummary
-} from '../tari/multisig/round.js'
-import { describeBackupRequirements, loadVaults, saveVault } from '../tari/multisig/vaultStore.js'
-import { generateMember, requireVaultWasm, restoreMember } from '../tari/multisig/signing.js'
+import { Download, Upload, ShieldCheck, Users, Inbox } from 'lucide-preact'
+import { policyFileName } from '../tari/multisig/policy.js'
+import { downloadJson, envelope, fileNameFor, FILE_KINDS, parseEnvelope, readFileText } from '../tari/multisig/files.js'
+import { ACTIONS, emptyVault, policyExport, roundSummary } from '../tari/multisig/round.js'
+import { describeBackupRequirements, loadVaults, saveVault, sealVaultMember, unsealVaultMember } from '../tari/multisig/vaultStore.js'
+import { requireVaultWasm, restoreMember } from '../tari/multisig/signing.js'
 import {
   addMember,
+  ENROLLMENT_KIND,
   createLocalMember,
   emptyEnrollment,
   finalizePolicyRecord,
-  nextEnrollmentAction,
   parseEnrollment,
   signEnrollmentProof,
   enrollmentInvite
@@ -39,23 +19,23 @@ import {
 import { recipientRecoveryCheck } from '../tari/multisig/sweepFlow.js'
 import { TariVaultSweep } from './TariVaultSweep.jsx'
 
-// Stock-node, recipient-recovery and malicious-coordinator gates passed.
-// Funding stays opt-in via imported vault UTXO; sweep sign + broadcast are
-// explicit user actions and never auto-send.
-const GATES_ENABLED = true
+const GATES_ENABLED = false
 
-export function TariVaultSheet ({ userId, network = 'mainnet', onClose }) {
+export function TariVaultSheet ({ userId, wallet, network = 'mainnet', onClose }) {
   const { t } = useI18n()
+  const memberKeys = useRef(new Map())
   const [vaults, setVaults] = useState([])
   const [selectedId, setSelectedId] = useState(null)
   const [error, setError] = useState(null)
   const [notice, setNotice] = useState(null)
   const [busy, setBusy] = useState(false)
+  const [recipientPassword, setRecipientPassword] = useState('')
 
   useEffect(() => {
     let cancelled = false
     loadVaults(userId).then((list) => {
       if (!cancelled) {
+        memberKeys.current = new Map(list.filter((entry) => entry.vault).map((entry) => [entry.vault.id, entry.sealedMemberKey || entry.sealedMemberSecretHex]))
         setVaults(list.map((entry) => entry.vault).filter(Boolean))
         if (list[0]?.vault) setSelectedId(list[0].vault.id)
       }
@@ -76,9 +56,7 @@ export function TariVaultSheet ({ userId, network = 'mainnet', onClose }) {
       // Independently generated local member key #1; invite two more members.
       const signer = await createLocalMember(network)
       const local = { publicKeyHex: signer.publicKeyHex, fingerprint: signer.fingerprint }
-      let enrollment = emptyEnrollment(network, local)
-      const secret = signer.exportSecretKeyHex()
-      signer.free?.()
+      const enrollment = emptyEnrollment(network, local)
       const record = {
         kind: FILE_KINDS.policy,
         network,
@@ -90,41 +68,13 @@ export function TariVaultSheet ({ userId, network = 'mainnet', onClose }) {
       }
       const vault = emptyVault(record, local.publicKeyHex)
       vault.enrollment = enrollment
-      vault.memberIndex = 0
-      await saveVault(userId, vault, secret)
+      let sealed
+      try { sealed = await sealVaultMember(userId, vault, signer, recipientPassword) } finally { signer.free?.() }
+      await saveVault(userId, vault, sealed)
+      setRecipientPassword('')
+      memberKeys.current.set(vault.id, sealed)
       setVaults((prev) => [...prev, vault])
       setSelectedId(vault.id)
-      setNotice(t('tari.vault.action.invite'))
-    } catch (e) {
-      setError(String(e?.message || e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function addLocalMemberKey () {
-    setBusy(true)
-    setError(null)
-    try {
-      if (!selected?.enrollment) throw new Error('tari.multisig.enrollment.invalid')
-      const signer = await createLocalMember(network)
-      const enrollment = addMember(selected.enrollment, {
-        publicKeyHex: signer.publicKeyHex,
-        fingerprint: signer.fingerprint
-      })
-      const secret = signer.exportSecretKeyHex()
-      signer.free?.()
-      const vault = {
-        ...selected,
-        enrollment,
-        policy: {
-          ...selected.policy,
-          members: enrollment.members
-        },
-        members: enrollment.members
-      }
-      await saveVault(userId, vault, secret)
-      setVaults((prev) => prev.map((v) => (v.id === vault.id ? vault : v)))
       setNotice(t('tari.vault.action.invite'))
     } catch (e) {
       setError(String(e?.message || e))
@@ -142,35 +92,36 @@ export function TariVaultSheet ({ userId, network = 'mainnet', onClose }) {
     try {
       const text = await readFileText(file)
       const parsed = parseEnvelope(text)
-      const payload = parsed.payload?.network ? parsed.payload : parsed
-      // Join: accept enrollment invite or full policy; generate an independent local key.
-      let enrollment
-      try {
-        enrollment = parseEnrollment(parsed.payload?.members ? parsed : payload)
-      } catch {
-        enrollment = {
-          kind: 'outruna-tari-vault-enrollment-v1',
-          network: payload.network || network,
-          threshold: 2,
-          members: (payload.members || []).map((m) => ({
-            publicKeyHex: m.publicKeyHex,
-            fingerprint: m.fingerprint
-          })),
-          proofs: {},
-          enrollmentIdHex: null
+      if (parsed.kind !== ENROLLMENT_KIND || parsed.version !== 1) throw new Error('tari.multisig.enrollment.invalid')
+      let enrollment = parseEnrollment(parsed)
+      if (enrollment.network !== network) throw new Error('tari.multisig.policy.network')
+      const keys = enrollment.members.map((member) => member.publicKeyHex)
+      const existing = vaults.find((vault) => keys.includes(vault.localPublicKeyHex) &&
+        vault.enrollment?.members.every((member) => keys.includes(member.publicKeyHex)))
+      if (existing) {
+        if (!existing.policy.draft) throw new Error('tari.multisig.enrollment.full')
+        if (keys.length === existing.enrollment.members.length) {
+          enrollment = { ...enrollment, proofs: { ...enrollment.proofs, ...existing.enrollment.proofs } }
         }
+        const vault = {
+          ...existing,
+          enrollment,
+          policy: { ...existing.policy, members: enrollment.members },
+          members: enrollment.members
+        }
+        if (typeof memberKeys.current.get(vault.id) === 'string') {
+          const signer = await unlockMember(existing)
+          signer.free?.()
+        }
+        await saveVault(userId, vault, memberKeys.current.get(vault.id))
+        setVaults((prev) => prev.map((entry) => entry.id === vault.id ? vault : entry))
+        setSelectedId(vault.id)
+        return
       }
-      if (enrollment.members.length >= 3) {
-        throw new Error('tari.multisig.enrollment.full')
-      }
-      const signer = await createLocalMember(enrollment.network || network)
-      enrollment = addMember(enrollment, {
-        publicKeyHex: signer.publicKeyHex,
-        fingerprint: signer.fingerprint
-      })
-      const secret = signer.exportSecretKeyHex()
+      if (keys.length >= 3) throw new Error('tari.multisig.enrollment.full')
+      const signer = await createLocalMember(network)
+      enrollment = addMember(enrollment, { publicKeyHex: signer.publicKeyHex, fingerprint: signer.fingerprint })
       const localPublicKeyHex = signer.publicKeyHex
-      signer.free?.()
       const record = {
         kind: FILE_KINDS.policy,
         network: enrollment.network || network,
@@ -178,12 +129,16 @@ export function TariVaultSheet ({ userId, network = 'mainnet', onClose }) {
         members: enrollment.members,
         proofs: enrollment.proofs && !Array.isArray(enrollment.proofs) ? Object.values(enrollment.proofs) : [],
         enrollmentIdHex: enrollment.enrollmentIdHex,
-        draft: enrollment.members.length < 3
+        draft: true
       }
       const vault = emptyVault(record, localPublicKeyHex)
       vault.enrollment = enrollment
       vault.members = enrollment.members
-      await saveVault(userId, vault, secret)
+      let sealed
+      try { sealed = await sealVaultMember(userId, vault, signer, recipientPassword) } finally { signer.free?.() }
+      await saveVault(userId, vault, sealed)
+      setRecipientPassword('')
+      memberKeys.current.set(vault.id, sealed)
       setVaults((prev) => [...prev, vault])
       setSelectedId(vault.id)
       setNotice(t('tari.vault.joinVault'))
@@ -200,28 +155,34 @@ export function TariVaultSheet ({ userId, network = 'mainnet', onClose }) {
     try {
       if (!selected?.enrollment) throw new Error('tari.multisig.enrollment.invalid')
       await requireVaultWasm()
-      const secret = selected.sealedMemberSecretHex
-      if (!secret) throw new Error('tari.multisig.enrollment.noLocalKey')
-      const signer = await restoreMember(network, secret)
-      let enrollment = await signEnrollmentProof(selected.enrollment, signer)
-      signer.free?.()
+      const signer = await unlockMember(selected)
+      const sealed = memberKeys.current.get(selected.id)
+      let enrollment
+      let record
+      try {
+        enrollment = await signEnrollmentProof(selected.enrollment, signer)
+        if (Object.keys(enrollment.proofs).length === 3) {
+          record = finalizePolicyRecord(enrollment)
+          record.enrollmentIdHex = signer.bind(JSON.stringify(record), record.members.findIndex((member) => member.publicKeyHex === signer.publicKeyHex))
+        }
+      } finally { signer.free?.() }
       // Other members' proofs arrive via imported enrollment files.
-      if (Object.keys(enrollment.proofs || {}).length < 3) {
+      if (!record) {
         const vault = { ...selected, enrollment, policy: { ...selected.policy, members: enrollment.members, proofs: Object.values(enrollment.proofs || {}) } }
-        await saveVault(userId, vault, secret)
+        await saveVault(userId, vault, sealed)
         setVaults((prev) => prev.map((v) => (v.id === vault.id ? vault : v)))
         downloadJson('outruna-tari-vault-enrollment.json', enrollmentInvite(enrollment))
         setNotice(t('tari.vault.action.invite'))
         return
       }
-      const record = finalizePolicyRecord(enrollment)
       const vault = {
         ...selected,
-        enrollment,
+        enrollment: { ...enrollment, enrollmentIdHex: record.enrollmentIdHex },
         policy: record,
-        members: record.members
+        members: record.members,
+        inbox: { ...selected.inbox, action: ACTIONS.propose }
       }
-      await saveVault(userId, vault, secret)
+      await saveVault(userId, vault, sealed)
       setVaults((prev) => prev.map((v) => (v.id === vault.id ? vault : v)))
       downloadJson(policyFileName(record), envelope(FILE_KINDS.policy, record))
       setNotice(t('tari.vault.exportPolicy'))
@@ -235,7 +196,7 @@ export function TariVaultSheet ({ userId, network = 'mainnet', onClose }) {
   function exportPolicy () {
     if (!selected) return
     try {
-      if (selected.enrollment && nextEnrollmentAction(selected.enrollment) !== 'finalize') {
+      if (selected.enrollment) {
         downloadJson('outruna-tari-vault-enrollment.json', enrollmentInvite(selected.enrollment))
         setNotice(t('tari.vault.action.invite'))
         return
@@ -248,7 +209,37 @@ export function TariVaultSheet ({ userId, network = 'mainnet', onClose }) {
     }
   }
 
-  async function runRecoveryCheck (event) {
+  async function unlockMember (vault) {
+    const sealed = memberKeys.current.get(vault.id)
+    if (!sealed) throw new Error('tari.multisig.enrollment.noLocalKey')
+    if (!recipientPassword) throw new Error(t('tari.unlockPassword'))
+    const password = recipientPassword
+    setRecipientPassword('')
+    const secret = typeof sealed === 'string' ? sealed : await unsealVaultMember(userId, vault, sealed, password)
+    const signer = await restoreMember(network, secret)
+    if (typeof sealed === 'string') {
+      try {
+        const upgraded = await sealVaultMember(userId, vault, signer, password)
+        await saveVault(userId, vault, upgraded)
+        memberKeys.current.set(vault.id, upgraded)
+      } catch (error) {
+        signer.free?.()
+        throw error
+      }
+    }
+    return signer
+  }
+
+  function recoverRecipient (terms) {
+    if (!recipientPassword) throw new Error(t('tari.unlockPassword'))
+    const password = recipientPassword
+    setRecipientPassword('')
+    return recipientRecoveryCheck({
+      confirmVaultRecipient: (...args) => wallet.confirmVaultRecipient(...args, password)
+    }, { ...terms, network })
+  }
+
+  async function runRecoveryCheck (event, exportReceipt = false) {
     // Real recipient recovery: separate from spending. Proves the wallet can recover
     // a proposed output; it does not authorize a vault sweep.
     const file = event.target.files?.[0]
@@ -262,32 +253,31 @@ export function TariVaultSheet ({ userId, network = 'mainnet', onClose }) {
     try {
       const text = await readFileText(file)
       const parsed = parseEnvelope(text)
-      const payload = parsed.payload || parsed
-      const proposalJson = payload.proposalJson || payload.transactionJson
+      if (parsed.kind !== FILE_KINDS.proposal || parsed.version !== 1) throw new Error('tari.multisig.recovery.proposal')
+      const payload = parsed.payload
+      const proposalJson = payload.proposalJson
       if (!proposalJson) throw new Error('tari.multisig.recovery.proposal')
       const tx = JSON.parse(proposalJson)
-      const outputJson = JSON.stringify(tx.body.outputs[0])
+      const [output, ...extra] = tx.body.outputs
+      if (!output || extra.length) throw new Error('tari.multisig.recovery.proposal')
+      const outputJson = JSON.stringify(output)
       const sessionIdHex = payload.sessionIdHex
-      const amountMicro = payload.amountMicro || selected?.inbox?.round?.amountMicro
-      const recipientAddress = payload.recipient || selected?.inbox?.round?.recipient
+      const amountMicro = payload.amountMicro
+      const recipientAddress = payload.recipient
       if (!sessionIdHex || !amountMicro || !recipientAddress) {
         throw new Error('tari.multisig.recovery.terms')
       }
-      await requireVaultWasm()
-      const { WasmWallet } = await import('@chironbuilder/tari-l1-wasm')
-      const wallet = new WasmWallet(network)
-      try {
-        const result = await recipientRecoveryCheck(wallet, {
-          sessionIdHex,
-          recipientAddress,
-          outputJson,
-          amountMicro,
-          network
-        })
-        setNotice(`${t('tari.vault.recoveryCheck')}: ${result.proves}. ${t('tari.vault.recoveryCheckNotice')}`)
-      } finally {
-        wallet.free?.()
+      const { receipt } = await recoverRecipient({
+        sessionIdHex,
+        recipientAddress,
+        outputJson,
+        amountMicro,
+        network
+      })
+      if (exportReceipt) {
+        downloadJson(fileNameFor('receipt', sessionIdHex), envelope(FILE_KINDS.receipt, receipt, { session: sessionIdHex }))
       }
+      setNotice(t('tari.vault.recoveryCheckNotice'))
     } catch (e) {
       setError(String(e?.message || e))
     } finally {
@@ -303,25 +293,30 @@ export function TariVaultSheet ({ userId, network = 'mainnet', onClose }) {
       </section>
 
       <div className='tari-vault-toolbar'>
-        <button type='button' className='wallet-button wallet-button--secondary' disabled={busy} onClick={createVault}>
+        <button type='button' className='wallet-button wallet-button--secondary' disabled={busy || !recipientPassword} onClick={createVault}>
           <Users size={16} /> {t('tari.vault.createVault')}
         </button>
         <label className='wallet-button wallet-button--secondary'>
           <Upload size={16} /> {t('tari.vault.joinVault')}
           <input type='file' accept='.json,application/json,application/vnd.outruna.tari-vault+json' hidden onChange={importPolicyFile} />
         </label>
-        <button type='button' className='wallet-button wallet-button--secondary' disabled={!selected || (selected.enrollment?.members?.length >= 3)} onClick={addLocalMemberKey}>
-          <Users size={16} /> {t('tari.vault.action.invite')}
-        </button>
-        <button type='button' className='wallet-button wallet-button--secondary' disabled={!selected} onClick={finalizeEnrollment}>
+        <button type='button' className='wallet-button wallet-button--secondary' disabled={!selected || selected.enrollment?.members.length !== 3 || !recipientPassword || busy} onClick={finalizeEnrollment}>
           {t('tari.vault.exportPolicy')}
         </button>
         <button type='button' className='wallet-button wallet-button--secondary' disabled={!selected} onClick={exportPolicy}>
           <Download size={16} /> {t('tari.vault.action.invite')}
         </button>
+        <label className='form-field'>
+          <span>{t('tari.unlockPassword')}</span>
+          <input type='password' autoComplete='current-password' value={recipientPassword} onInput={(event) => setRecipientPassword(event.currentTarget.value)} />
+        </label>
         <label className='wallet-button wallet-button--secondary' title={t('tari.vault.recoveryCheckNotice')}>
           <ShieldCheck size={16} /> {t('tari.vault.recoveryCheck')}
           <input type='file' accept='.json,application/json,application/vnd.outruna.tari-vault+json' hidden onChange={runRecoveryCheck} />
+        </label>
+        <label className='wallet-button wallet-button--secondary'>
+          <ShieldCheck size={16} /> {t('tari.vault.action.verifyRecipient')}
+          <input type='file' accept='.json,application/json,application/vnd.outruna.tari-vault+json' hidden onChange={(event) => runRecoveryCheck(event, true)} />
         </label>
       </div>
 
@@ -385,7 +380,9 @@ export function TariVaultSheet ({ userId, network = 'mainnet', onClose }) {
                 {describeBackupRequirements(t).map((item) => <li key={item}>{item}</li>)}
               </ul>
               <p className='tari-vault-hint'>{t('tari.vault.broadcastNotice')}</p>
-              <TariVaultSweep
+              {!selected.policy.draft && <TariVaultSweep
+                key={selected.id}
+                unlockMember={() => unlockMember(selected)}
                 vault={selected}
                 network={network}
                 gatesEnabled={GATES_ENABLED}
@@ -395,7 +392,7 @@ export function TariVaultSheet ({ userId, network = 'mainnet', onClose }) {
                     setVaults((prev) => prev.map((v) => (v.id === selected.id ? { ...v, status } : v)))
                   }
                 }}
-              />
+              />}
             </>
           )}
         </section>
@@ -408,4 +405,5 @@ export function vaultGatesEnabled () {
   return GATES_ENABLED
 }
 
-export { markReadyToBroadcast, markBroadcast, markConfirmed, ACTIONS, describePolicy }
+export { markReadyToBroadcast, markBroadcast, markConfirmed, ACTIONS } from '../tari/multisig/round.js'
+export { describePolicy } from '../tari/multisig/policy.js'

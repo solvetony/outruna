@@ -43,14 +43,18 @@ async function keyFor (password, salt, signal) {
 
 const localAad = (userId, address) => utf8(`outruna-tari-spend|2|${userId}|${address}`)
 
-export async function sealSpend ({ wallet, userId, address, password, signal }) {
+export function sealSpend ({ wallet, userId, address, password, signal }) {
+  return sealLocalSecret({ getSecretHex: () => wallet.getBackupHex(), userId, address, password, signal })
+}
+
+export async function sealLocalSecret ({ getSecretHex, userId, address, password, signal }) {
   boundedText(password, INPUT_LIMITS.password, 'tari.passwordLimit')
   if (Array.from(password).length < 12) throw new Error('tari.passwordLength')
   const salt = crypto.getRandomValues(new Uint8Array(16))
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const key = await keyFor(password, salt, signal)
   signal?.throwIfAborted()
-  const secret = utf8(wallet.getBackupHex())
+  const secret = utf8(getSecretHex())
   try {
     const ciphertext = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: localAad(userId, address) }, key, secret)
     signal?.throwIfAborted()
@@ -58,7 +62,9 @@ export async function sealSpend ({ wallet, userId, address, password, signal }) 
   } finally { secret.fill(0) }
 }
 
-export async function unsealSpend ({ sealed, userId, address, password, signal }) {
+export const unsealSpend = unsealLocalSecret
+
+export async function unsealLocalSecret ({ sealed, userId, address, password, signal }) {
   if (!(sealed?.salt instanceof Uint8Array) || sealed.salt.length !== 16 ||
     !(sealed.iv instanceof Uint8Array) || sealed.iv.length !== 12 ||
     !(sealed.ciphertext instanceof ArrayBuffer) || sealed.ciphertext.byteLength > 8192) throw new Error('tari.storageError')

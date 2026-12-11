@@ -42,6 +42,7 @@ export function downloadJson (filename, value) {
 }
 
 export function readFileText (file) {
+  if (!file || file.size < 1 || file.size > 512 * 1024) return Promise.reject(new Error('tari.multisig.file.invalid'))
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result))

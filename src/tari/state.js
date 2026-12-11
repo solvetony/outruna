@@ -797,6 +797,17 @@ export class TariWallet {
     return { ...selectInputs(spendable(this.data.utxos, null, this.tipHeight), parseAmount(amount), calculateFee), recipient: normalized }
   }
 
+  async confirmVaultRecipient (sessionIdHex, address, outputJson, amountMicro, password) {
+    return this.exclusive(async () => {
+      const signal = this.operationSignal()
+      const wallet = await this.fullForPassword(password, signal)
+      try {
+        signal.throwIfAborted()
+        return wallet.confirmVaultRecipient(sessionIdHex, address, outputJson, amountMicro)
+      } finally { if (wallet !== this.legacyWallet) wallet.free() }
+    })
+  }
+
   async send (review) {
     return this.exclusive(async () => {
       if (!this.spendWallet || Date.now() >= this.spendExpiresAt) { this.lockSpend(); throw new Error('tari.lockExpired') }

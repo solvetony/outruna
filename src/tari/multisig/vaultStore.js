@@ -1,5 +1,7 @@
 // Minimal vault persistence. Never stores raw private nonces or recovery data in URLs/logs.
 
+import { sealLocalSecret, unsealLocalSecret } from '../backup.js'
+
 const DB_NAME = 'outruna-tari-v1'
 const STORE = 'wallets'
 const KEY_PREFIX = 'tari-vault:'
@@ -86,12 +88,22 @@ export async function loadVaults (userId) {
   }
 }
 
-export async function saveVault (userId, vault, sealedMemberSecretHex) {
+export function sealVaultMember (userId, vault, signer, password) {
+  return sealLocalSecret({
+    getSecretHex: () => signer.exportSecretKeyHex(), userId, address: vaultKey(userId, vault.id), password
+  })
+}
+
+export function unsealVaultMember (userId, vault, sealed, password) {
+  return unsealLocalSecret({ sealed, userId, address: vaultKey(userId, vault.id), password })
+}
+
+export async function saveVault (userId, vault, sealedMemberKey) {
   if (!userId) throw new Error('tari.accountError')
   if (!vault?.id) throw new Error('tari.multisig.vault.missing')
   const record = {
     vault: stripTransient(vault),
-    sealedMemberSecretHex: sealedMemberSecretHex || null,
+    sealedMemberKey: sealedMemberKey || null,
     updatedAt: Date.now()
   }
   await withStore('readwrite', (store) => store.put(record, vaultKey(userId, vault.id)))

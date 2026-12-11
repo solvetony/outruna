@@ -12,7 +12,7 @@ function sortMembers (members) {
 }
 
 export function enrollmentFingerprint (member) {
-  return member.fingerprint || fingerprint(member.publicKeyHex)
+  return fingerprint(member.publicKeyHex)
 }
 
 export function emptyEnrollment (network, localMember = null) {
@@ -135,7 +135,7 @@ export function finalizePolicyRecord (enrollment) {
     threshold: 2,
     members,
     proofs,
-    enrollmentIdHex: enrollment.enrollmentIdHex || fingerprint(members.map((m) => m.publicKeyHex).join(''))
+    enrollmentIdHex: enrollment.enrollmentIdHex
   }
   const problem = validatePolicyRecord(record)
   if (problem && problem !== 'tari.multisig.policy.network') {
@@ -149,14 +149,18 @@ export function enrollmentInvite (enrollment) {
   return envelope(ENROLLMENT_KIND, {
     network: enrollment.network,
     threshold: 2,
-    members: membersArray(enrollment)
+    members: membersArray(enrollment),
+    proofs: enrollment.proofs
   }, { fingerprint: fingerprint(membersArray(enrollment).map((m) => m.publicKeyHex).join('')) })
 }
 
 export function parseEnrollment (text) {
   const value = typeof text === 'string' ? JSON.parse(text) : text
   const payload = value.payload && value.kind === ENROLLMENT_KIND ? value.payload : value
-  if (!payload.network || !Array.isArray(payload.members)) {
+  if (!payload.network || payload.threshold !== 2 || !Array.isArray(payload.members) ||
+      payload.members.length < 1 || payload.members.length > 3 ||
+      payload.members.some((member) => !/^[0-9a-f]{64}$/.test(member?.publicKeyHex)) ||
+      new Set(payload.members.map((member) => member.publicKeyHex)).size !== payload.members.length) {
     throw new Error('tari.multisig.enrollment.invalid')
   }
   return {

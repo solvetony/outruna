@@ -8,11 +8,13 @@ import {
   approve as approveImpl,
   assemblerSession as assemblerSessionImpl,
   beginRound as beginRoundImpl,
+  bindSigner,
   confirmRecipient as confirmRecipientImpl,
   createAssembler as createAssemblerImpl,
   finalize as finalizeImpl,
   importInputMask as importInputMaskImpl,
   propose as proposeImpl,
+  proposeRotation,
   reveal as revealStepImpl,
   review as reviewImpl,
   reviewSessionId as reviewSessionIdImpl,
@@ -20,6 +22,8 @@ import {
   verifyRecipientConfirmation as verifyRecipientConfirmationImpl
 } from './signing.js'
 import { broadcast as rpcBroadcast, kernelStatus, tip } from '../rpc.js'
+import { canonicalJson } from './policy.js'
+import { kernelIdentity } from '../transaction.js'
 
 const defaultDeps = {
   approve: (...a) => approveImpl(...a),
@@ -35,9 +39,7 @@ const defaultDeps = {
   reviewSessionId: (...a) => reviewSessionIdImpl(...a),
   signPartial: (...a) => signPartialImpl(...a),
   verifyRecipientConfirmation: (...a) => verifyRecipientConfirmationImpl(...a),
-  bindSigner: async () => {},
-  restoreMember: async () => ({}),
-  generateMember: async () => ({})
+  bindSigner
 }
 
 export const SWEEP_STEPS = {
@@ -154,6 +156,8 @@ export class SweepCoordinator {
     this.sessionIdHex = await this.deps.reviewSessionId(this.assembler, this.proposal, this.inputMaskHex)
     return envelope(FILE_KINDS.proposal, {
       proposalJson: this.proposal,
+      recipient: this.terms.recipient,
+      amountMicro: this.terms.amountMicro,
       sessionIdHex: this.sessionIdHex,
       commitmentsJson: this.commitments,
       revealsJson: this.reveals
@@ -206,7 +210,6 @@ export class SweepCoordinator {
     if (!this.reveals || !this.commitments) {
       throw new Error('tari.multisig.sweep.incomplete')
     }
-    const { proposeRotation } = await import('./signing.js')
     const raw = await proposeRotation(this.assembler, this.reveals, this.commitments, JSON.stringify(newPolicyRecord))
     const result = JSON.parse(raw)
     this.rotationProposal = result.proposalJson
@@ -227,11 +230,12 @@ export class SweepCoordinator {
 
 /** Signer-side steps. The WASM signer object holds the one-time nonces. */
 export class SweepSigner {
-  constructor (signer, { policyRecord, memberIndex, inputMaskHex, deps = defaultDeps }) {
+  constructor (signer, { policyRecord, memberIndex, input, inputMaskHex, deps = defaultDeps }) {
     this.deps = deps
     this.signer = signer
     this.policyRecord = policyRecord
     this.memberIndex = memberIndex
+    this.input = input && canonicalJson(parseJson(input, 'input'))
     this.inputMaskHex = inputMaskHex
     this.sessionJson = null
     this.commitment = null
@@ -242,8 +246,7 @@ export class SweepSigner {
   }
 
   async bind () {
-    const { bindSigner } = await import('./signing.js')
-    await this.deps.bindSigner(this.signer, this.policyRecord, this.memberIndex)
+    await (this.deps.bindSigner || bindSigner)(this.signer, this.policyRecord, this.memberIndex)
     if (this.inputMaskHex) await this.deps.importInputMask(this.signer, this.inputMaskHex)
   }
 
@@ -273,11 +276,15 @@ export class SweepSigner {
   async commit (sessionArtifact) {
     const payload = unwrapArtifact(sessionArtifact)
     const sessionJson = payload.sessionJson || JSON.stringify(payload)
-    this.sessionJson = sessionJson
+    if (this.input && canonicalJson(parseJson(sessionJson, 'session').input) !== this.input) {
+      throw new Error('tari.multisig.sweep.inputMismatch')
+    }
     this.commitment = await this.deps.beginRound(this.signer, sessionJson)
+    this.sessionJson = sessionJson
+    this.attemptHex = parseJson(sessionJson, 'session')?.attemptHex || payload.attemptHex
     return envelope(FILE_KINDS.commitment, {
       commitmentJson: this.commitment
-    }, { attemptHex: payload.attemptHex })
+    }, { attemptHex: this.attemptHex, memberIndex: this.memberIndex })
   }
 
   async openReveal (commitmentsArtifact) {
@@ -286,22 +293,21 @@ export class SweepSigner {
     this.reveal = await this.deps.reveal(this.signer, commitmentsJson)
     return envelope(FILE_KINDS.reveal, {
       revealJson: this.reveal
-    }, { attemptHex: payload.attemptHex })
+    }, { attemptHex: this.attemptHex, memberIndex: this.memberIndex })
   }
 
   /** Display data derived from the verified proposal, not coordinator labels. */
   async reviewProposal (proposalArtifact) {
     const payload = unwrapArtifact(proposalArtifact)
-    this.proposal = payload.proposalJson
+    const display = parseJson(await this.deps.review(this.signer, this.sessionJson, payload.proposalJson), 'review')
+    if (display.sessionIdHex !== payload.sessionIdHex) throw new Error('tari.multisig.sweep.sessionMismatch')
     this.proposalArtifact = proposalArtifact
-    this.sessionIdHex = payload.sessionIdHex
-    this.revealsJson = payload.revealsJson || this.revealsJson
-    this.commitmentsJson = payload.commitmentsJson
-    const display = await this.deps.review(this.signer, this.sessionJson, this.proposal)
-    return parseJson(display, 'review')
+    this.revealsJson = payload.revealsJson
+    return display
   }
 
   async approve (proposalArtifact, receiptArtifact, revealsJson) {
+    if (proposalArtifact !== this.proposalArtifact || !this.proposalArtifact) throw new Error('tari.multisig.sweep.reviewRequired')
     const proposal = unwrapArtifact(proposalArtifact)
     const receipt = unwrapArtifact(receiptArtifact)
     const reveals = revealsJson || proposal.revealsJson || this.revealsJson
@@ -311,7 +317,7 @@ export class SweepSigner {
     this.gate = await this.deps.approve(this.signer, proposal.proposalJson, JSON.stringify(receipt), reveals)
     return envelope(FILE_KINDS.gate, {
       gateJson: this.gate
-    }, { attemptHex: proposal.attemptHex })
+    }, { attemptHex: this.attemptHex, memberIndex: this.memberIndex })
   }
 
   async sign (gatesArtifact) {
@@ -319,7 +325,7 @@ export class SweepSigner {
     this.partial = await this.deps.signPartial(this.signer, payload.gatesJson)
     return envelope(FILE_KINDS.partial, {
       partialJson: this.partial
-    }, { attemptHex: payload.attemptHex })
+    }, { attemptHex: this.attemptHex, memberIndex: this.memberIndex })
   }
 }
 
@@ -365,9 +371,11 @@ export async function broadcastSweep (finalTxJson, { signal } = {}) {
 }
 
 /** Confirm a broadcast sweep by kernel location. */
-export async function confirmSweep (kernel, { signal } = {}) {
-  const tipHeight = await tip(signal)
-  const status = await kernelStatus(kernel, tipHeight, signal)
+export async function confirmSweep (finalTxJson, { signal = new AbortController().signal } = {}) {
+  const kernel = kernelIdentity(finalTxJson)
+  if (!kernel) throw new Error('tari.multisig.sweep.invalidTx')
+  const { height } = await tip(signal)
+  const status = await kernelStatus(kernel, height, signal)
   if (status?.location === 'Mined') return { status: 'confirmed', height: status.height }
   return { status: 'submitted' }
 }

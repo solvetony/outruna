@@ -20,7 +20,7 @@ async function loadWasm () {
   const mod = await import(pathToFileURL(pkgWeb).href)
   const wasmPath = resolve(here, '../../tari-l1-wasm/pkg-web/tari_l1_wasm_bg.wasm')
   const bytes = await import('node:fs/promises').then((fs) => fs.readFile(wasmPath))
-  await mod.default(bytes)
+  await mod.default({ module_or_path: bytes })
   return mod
 }
 
@@ -41,7 +41,6 @@ test('real wasm sweep orchestration: coordinator + two signers + recovery + fina
   } = wasm
 
   const { SweepCoordinator, SweepSigner, recipientRecoveryCheck } = await import('../src/tari/multisig/sweepFlow.js')
-  const { requireVaultWasm } = await import('../src/tari/multisig/signing.js')
 
   // Point signing.js at this wasm instance via requireVaultWasm monkeypatch-free deps.
   const deps = {
@@ -62,11 +61,9 @@ test('real wasm sweep orchestration: coordinator + two signers + recovery + fina
       wallet.confirmVaultRecipient(sessionId, address, outputJson, BigInt(amount)),
     verifyRecipientConfirmation: async (network, address, sessionId, outputHash, amount, nonce, sig) =>
       wasm.verifyVaultRecipientConfirmation(network, address, sessionId, outputHash, BigInt(amount), nonce, sig),
-    bindSigner: async (s, policy, index) => s.bind(policy, index),
     restoreMember: async (network, secret) => WasmVaultSigner.fromSecretKeyHex(network, secret),
     generateMember: async (network) => new WasmVaultSigner(network)
   }
-  void requireVaultWasm
 
   // Independent members.
   const members = [0, 1, 2].map(() => new WasmVaultSigner('esmeralda'))
@@ -75,11 +72,9 @@ test('real wasm sweep orchestration: coordinator + two signers + recovery + fina
   const order = memberJson.map((m, i) => ({ ...m, i })).sort((a, b) => (a.publicKeyHex < b.publicKeyHex ? -1 : 1))
   const orderedMembers = order.map((m) => ({ publicKeyHex: m.publicKeyHex, fingerprint: m.fingerprint }))
   const membersJson = JSON.stringify(orderedMembers)
-  const proofs = members.map((m) => JSON.parse(m.enrollmentProof(membersJson)))
   // Proofs must follow sorted member order.
   const proofsByPk = new Map(members.map((m) => [m.publicKeyHex, JSON.parse(m.enrollmentProof(membersJson))]))
   const orderedProofs = order.map((m) => proofsByPk.get(m.publicKeyHex))
-  void proofs
   const policyRecord = JSON.stringify({
     kind: 'outruna-tari-vault-policy-v1',
     network: 'esmeralda',
@@ -92,11 +87,9 @@ test('real wasm sweep orchestration: coordinator + two signers + recovery + fina
   // Recipient wallet + a synthetic vault input (mask known).
   const recipient = new WasmWallet('esmeralda')
   const recipientAddress = recipient.getAddress().toBase58()
-  const inputMaskHex = hex(32, 0x5a)
-  // Build a minimal input JSON the assembler accepts. Real UTXO shape comes from
-  // createSelfUtxo + policy script; here we only require the orchestration path
-  // when a full input is available. If assembler rejects, skip.
-  const inputJson = JSON.stringify({ commitment: { data: hex(32, 1) }, encryptedData: hex(82, 2), senderOffsetPublicKey: hex(32, 3), script: { bytes: hex(1, 0) }, features: {}, covenant: [], metadataSignature: {}, rangeProof: { proofBytes: hex(80, 4) }, version: 0, minimumValuePromise: 0 })
+  const fundingWallet = new WasmWallet('esmeralda')
+  const { outputJson: inputJson, inputMaskHex } = JSON.parse(fundingWallet.createVaultInput(policyRecord, 100100000n))
+  fundingWallet.free()
 
   const coordinator = new SweepCoordinator({
     policyRecord,
@@ -104,20 +97,14 @@ test('real wasm sweep orchestration: coordinator + two signers + recovery + fina
     attemptHex: hex(32, 7),
     input: inputJson,
     recipient: recipientAddress,
-    amountMicro: '1000',
-    feeMicro: '10',
+    amountMicro: '100000000',
+    feeMicro: '100000',
     inputMaskHex,
     height: 5,
     deps
   })
 
-  let session
-  try {
-    session = await coordinator.init()
-  } catch (e) {
-    t.skip(`assembler rejected demo input (need a funded vault UTXO): ${e}`)
-    return
-  }
+  const session = await coordinator.init()
   assert.ok(session.includes('attemptHex'))
 
   // Bind signers 0 and 1.
@@ -125,26 +112,35 @@ test('real wasm sweep orchestration: coordinator + two signers + recovery + fina
     const secret = members[order[i].i].exportSecretKeyHex()
     return new SweepSigner(WasmVaultSigner.fromSecretKeyHex('esmeralda', secret), {
       policyRecord,
-      memberIndex: order[i].i,
+      memberIndex: i,
+      input: inputJson,
       inputMaskHex,
       deps
     })
   })
+  const policyId = members[order[2].i].bind(policyRecord, 2)
+  assert.match(policyId, /^[0-9a-f]{64}$/)
+  assert.equal(JSON.parse(session).policyIdHex, policyId)
   for (const s of signers) await s.bind()
 
   const sessionArtifact = JSON.stringify(coordinator.sessionArtifact())
+  const alteredSession = JSON.parse(sessionArtifact)
+  const alteredTerms = JSON.parse(alteredSession.payload.sessionJson)
+  alteredTerms.input.minimum_value_promise = 1
+  alteredSession.payload.sessionJson = JSON.stringify(alteredTerms)
+  await assert.rejects(() => signers[0].commit(alteredSession), /inputMismatch/)
   const commitArtifacts = []
   for (const s of signers) commitArtifacts.push(await s.commit(sessionArtifact))
-  const commitmentsJson = JSON.stringify(commitArtifacts.map((a) => JSON.parse(a).payload.commitmentJson))
-  await coordinator.acceptCommitments(commitArtifacts.map((a) => JSON.parse(a).payload.commitmentJson))
+  const commitmentsJson = JSON.stringify(commitArtifacts.map((a) => JSON.parse(a.payload.commitmentJson)))
+  await coordinator.acceptCommitments(commitArtifacts.map((a) => a.payload.commitmentJson))
 
   const revealArtifacts = []
   for (const s of signers) revealArtifacts.push(await s.openReveal(commitmentsJson))
-  const revealJsons = revealArtifacts.map((a) => JSON.parse(a).payload.revealJson)
+  const revealJsons = revealArtifacts.map((a) => a.payload.revealJson)
   const proposalArtifact = await coordinator.acceptReveals(revealJsons)
   assert.ok(coordinator.sessionIdHex)
 
-  const proposalPayload = JSON.parse(proposalArtifact).payload || proposalArtifact
+  const proposalPayload = proposalArtifact.payload
   const proposalJson = proposalPayload.proposalJson
   const outputJson = JSON.stringify(JSON.parse(proposalJson).body.outputs[0])
 
@@ -152,11 +148,12 @@ test('real wasm sweep orchestration: coordinator + two signers + recovery + fina
     sessionIdHex: coordinator.sessionIdHex,
     recipientAddress,
     outputJson,
-    amountMicro: '1000',
+    amountMicro: '100000000',
     network: 'esmeralda',
     deps
   })
   assert.equal(recovery.proves, 'recipient-recovery-only')
+  coordinator.acceptReceipt(recovery.receipt)
 
   for (const s of signers) {
     await s.reviewProposal(JSON.stringify(proposalArtifact))
@@ -165,17 +162,17 @@ test('real wasm sweep orchestration: coordinator + two signers + recovery + fina
 
   const gateArtifacts = []
   for (const s of signers) {
-    gateArtifacts.push(await s.approve(JSON.stringify(proposalArtifact), s._receiptArtifact, JSON.stringify(revealJsons)))
+    gateArtifacts.push(await s.approve(JSON.stringify(proposalArtifact), s._receiptArtifact, JSON.stringify(revealJsons.map(JSON.parse))))
   }
-  await coordinator.acceptGates(gateArtifacts.map((a) => JSON.parse(a).payload.gateJson))
-  const gatesJson = JSON.stringify(gateArtifacts.map((a) => JSON.parse(a).payload.gateJson))
+  await coordinator.acceptGates(gateArtifacts.map((a) => a.payload.gateJson))
+  const gatesJson = JSON.stringify(gateArtifacts.map((a) => JSON.parse(a.payload.gateJson)))
 
   const partialArtifacts = []
   for (const s of signers) {
     s._gatesArtifact = JSON.stringify({ payload: { gatesJson }, kind: 'outruna-tari-vault-gate-v1' })
     partialArtifacts.push(await s.sign(s._gatesArtifact))
   }
-  const finalArtifact = await coordinator.acceptPartials(partialArtifacts.map((a) => JSON.parse(a).payload.partialJson))
+  const finalArtifact = await coordinator.acceptPartials(partialArtifacts.map((a) => a.payload.partialJson))
   assert.ok(coordinator.readyToBroadcast())
-  assert.ok(JSON.parse(finalArtifact).payload.transactionJson.includes('body'))
+  assert.ok(finalArtifact.payload.transactionJson.includes('body'))
 })

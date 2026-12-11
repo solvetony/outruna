@@ -69,7 +69,8 @@ const mockDeps = {
     recipient: 'esmeralda1q',
     amountMicro: '4999000',
     feeMicro: '1000',
-    policyIdHex: 'ab'.repeat(32)
+    policyIdHex: 'ab'.repeat(32),
+    sessionIdHex: 'cd'.repeat(32)
   }),
   approve: async () => JSON.stringify({
     nonceHex: '01'.repeat(32),
@@ -191,8 +192,8 @@ test('signer walks commit reveal review approve sign', async () => {
   })
   await signer.bind()
   const coordinator = makeCoordinator()
-  const sessionArtifact = coordinator.sessionArtifact()
   await coordinator.init()
+  const sessionArtifact = coordinator.sessionArtifact()
   const display = signer.reviewSession(JSON.stringify(sessionArtifact))
   assert.equal(display.recipient, 'esmeralda1qrecipient')
 

@@ -1,26 +1,23 @@
-import { useRef, useState } from 'preact/hooks'
+import { useEffect, useRef, useState } from 'preact/hooks'
 import { useI18n } from '../i18n/index.jsx'
-import { Download, Upload, ShieldCheck, Radio, Check, FileJson } from 'lucide-preact'
-import { downloadJson, fileNameFor, parseEnvelope, readFileText } from '../tari/multisig/files.js'
+import { Download, Upload, Radio, Check, FileJson } from 'lucide-preact'
+import { downloadJson, FILE_KINDS, fileNameFor, parseEnvelope, readFileText } from '../tari/multisig/files.js'
 import {
   SweepCoordinator,
   SweepSigner,
   broadcastSweep,
-  confirmSweep,
-  recipientRecoveryCheck
+  confirmSweep
 } from '../tari/multisig/sweepFlow.js'
-import { generateMember, restoreMember, requireVaultWasm, createVaultInput, buildVaultFunding } from '../tari/multisig/signing.js'
+import { requireVaultWasm } from '../tari/multisig/signing.js'
 
 const emptyForm = {
   recipient: '',
   amountMicro: '',
   feeMicro: '',
-  quorum0: '0',
-  quorum1: '1',
-  attemptHex: '11'.repeat(32)
+  quorum: '0,1'
 }
 
-export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = false, onStatus }) {
+export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gatesEnabled = false, onStatus }) {
   const { t } = useI18n()
   const [form, setForm] = useState(emptyForm)
   const [input, setInput] = useState(null)
@@ -34,9 +31,11 @@ export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = fal
   const [broadcastState, setBroadcastState] = useState(null)
   const coordinatorRef = useRef(null)
   const signerRef = useRef(null)
-  const walletRef = useRef(null)
-  const fileInput = useRef(null)
-  const [pendingFileKind, setPendingFileKind] = useState('session')
+
+  useEffect(() => () => {
+    coordinatorRef.current?.assembler?.free?.()
+    signerRef.current?.signer.free?.()
+  }, [])
 
   const push = (line) => setLog((prev) => [...prev, `${new Date().toLocaleTimeString()} ${line}`])
   const fail = (e) => {
@@ -52,87 +51,20 @@ export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = fal
     try {
       const text = await readFileText(file)
       const parsed = parseEnvelope(text)
-      const payload = parsed.payload || parsed
+      if (parsed.kind !== 'outruna-tari-vault-deposit-v1') throw new Error('tari.multisig.file.envelope')
+      const payload = parsed.payload
       const output = payload.outputJson
         ? (typeof payload.outputJson === 'string' ? JSON.parse(payload.outputJson) : payload.outputJson)
         : payload
       const maskHex = payload.inputMaskHex || payload.maskHex
       if (!maskHex) throw new Error('tari.multisig.vaultInput.mask')
-      setInput({ output, inputMaskHex: maskHex, outputJson: JSON.stringify(output) })
+      signerRef.current?.signer.free?.()
+      signerRef.current = null
+      setDisplay(null)
+      setInput({ inputMaskHex: maskHex, outputJson: JSON.stringify(output) })
       setNotice(t('tari.vault.exportFile'))
     } catch (e) {
       fail(e)
-    }
-  }
-
-  async function createVaultDeposit () {
-    setBusy(true)
-    setError(null)
-    try {
-      await requireVaultWasm()
-      const { WasmWallet } = await import('@chironbuilder/tari-l1-wasm')
-      const wallet = walletRef.current || new WasmWallet(network)
-      walletRef.current = wallet
-      const amount = form.amountMicro || '5000000'
-      const created = await createVaultInput(wallet, JSON.stringify(vault.policy), amount)
-      const output = JSON.parse(created.outputJson)
-      setInput({
-        output,
-        inputMaskHex: created.inputMaskHex,
-        outputJson: created.outputJson
-      })
-      // Persist only what is needed to reopen; mask is sealed by the caller.
-      downloadJson(fileNameFor('session', 'deposit'), {
-        kind: 'outruna-tari-vault-deposit-v1',
-        payload: {
-          outputJson: created.outputJson,
-          inputMaskHex: created.inputMaskHex,
-          valueMicro: created.valueMicro,
-          policyIdHex: created.policyIdHex
-        }
-      })
-      push('vault input created (seal the deposit file)')
-      setNotice(t('tari.vault.exportFile'))
-    } catch (e) {
-      fail(e)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function fundVaultOnChain () {
-    setBusy(true)
-    setError(null)
-    try {
-      await requireVaultWasm()
-      const { WasmWallet } = await import('@chironbuilder/tari-l1-wasm')
-      const wallet = walletRef.current || new WasmWallet(network)
-      walletRef.current = wallet
-      // Require at least one spendable input handle (createSelfUtxo for demo / imported UTXO).
-      const utxo = wallet.createSelfUtxo(BigInt(form.amountMicro || '10000000'))
-      const built = await buildVaultFunding(
-        wallet,
-        JSON.stringify(vault.policy),
-        [utxo],
-        form.amountMicro || '5000000',
-        form.feeMicro || '100000'
-      )
-      setInput({
-        output: JSON.parse(built.outputJson),
-        inputMaskHex: built.inputMaskHex,
-        outputJson: built.outputJson
-      })
-      downloadJson(fileNameFor('final', 'fund'), {
-        kind: 'outruna-tari-vault-funding-v1',
-        payload: built
-      })
-      push('vault funding tx built (submit explicitly)')
-      setPhase('ready')
-      setNotice(t('tari.vault.readyToBroadcast'))
-    } catch (e) {
-      fail(e)
-    } finally {
-      setBusy(false)
     }
   }
 
@@ -143,10 +75,10 @@ export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = fal
       await requireVaultWasm()
       if (!input) throw new Error('tari.multisig.vaultInput.required')
       if (!form.recipient || !form.amountMicro || !form.feeMicro) throw new Error('tari.multisig.sweep.terms')
-      coordinatorRef.current = new SweepCoordinator({
+      const coordinator = new SweepCoordinator({
         policyRecord: JSON.stringify(vault.policy),
-        quorum: [Number(form.quorum0), Number(form.quorum1)],
-        attemptHex: form.attemptHex,
+        quorum: form.quorum.split(',').map(Number),
+        attemptHex: Array.from(crypto.getRandomValues(new Uint8Array(32)), (byte) => byte.toString(16).padStart(2, '0')).join(''),
         input: input.outputJson,
         recipient: form.recipient,
         amountMicro: form.amountMicro,
@@ -154,9 +86,15 @@ export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = fal
         inputMaskHex: input.inputMaskHex,
         height: 10
       })
-      const sessionJson = await coordinatorRef.current.init()
+      try { await coordinator.init() } catch (error) {
+        coordinator.assembler?.free?.()
+        throw error
+      }
+      coordinatorRef.current?.assembler?.free?.()
+      coordinatorRef.current = coordinator
+      setBroadcastState(null)
       const artifact = coordinatorRef.current.sessionArtifact()
-      downloadJson(fileNameFor('session', form.attemptHex), artifact)
+      downloadJson(fileNameFor('session', coordinatorRef.current?.terms.attemptHex), artifact)
       push(t('tari.vault.exportFile') + ': session')
       setPhase('session')
       setNotice(t('tari.vault.action.reviewSign'))
@@ -170,16 +108,18 @@ export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = fal
   async function signerFromVault () {
     if (signerRef.current) return signerRef.current
     await requireVaultWasm()
-    const secret = vault.sealedMemberSecretHex || vault.memberSecretHex
-    const member = secret
-      ? await restoreMember(network, secret)
-      : await generateMember(network)
+    if (!input) throw new Error('tari.multisig.vaultInput.required')
+    const member = await unlockMember()
     const signer = new SweepSigner(member, {
       policyRecord: JSON.stringify(vault.policy),
-      memberIndex: vault.memberIndex ?? 0,
-      inputMaskHex: input?.inputMaskHex
+      memberIndex: vault.policy.members.findIndex((entry) => entry.publicKeyHex === member.publicKeyHex),
+      inputMaskHex: input.inputMaskHex,
+      input: input.outputJson
     })
-    await signer.bind()
+    try { await signer.bind() } catch (error) {
+      member.free?.()
+      throw error
+    }
     signerRef.current = signer
     return signer
   }
@@ -188,121 +128,68 @@ export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = fal
     setBusy(true)
     setError(null)
     try {
-      if (kind === 'session') {
+      if (!gatesEnabled) throw new Error(t('tari.vault.vaultFundingDisabled'))
+      const artifact = parseEnvelope(text)
+      if (role === 'signer') {
         const signer = await signerFromVault()
-        const displayTerms = signer.reviewSession(text)
-        setDisplay(displayTerms)
-        const artifact = await signer.commit(text)
-        downloadJson(fileNameFor('commitment', form.attemptHex), artifact)
-        push('commitment exported')
-        setPhase('commit')
-      } else if (kind === 'commitment') {
-        const coordinator = coordinatorRef.current
-        if (!coordinator) throw new Error('tari.multisig.sweep.coordinatorMissing')
-        const payload = parseEnvelope(text).payload
-        const list = payload.commitments
-          ? payload.commitments
-          : [payload.commitmentJson || JSON.stringify(payload)]
-        // Accept either a single commitment or a bundle of two.
-        const combined = list.length === 2 ? list : [...(coordinator._commitments || []), list[0]]
-        coordinator._commitments = combined
-        if (combined.length < 2) {
-          push(`commitment 1/${2} recorded`)
+        if (kind === 'session') {
+          const response = await signer.commit(artifact)
+          downloadJson(fileNameFor('commitment', response.attemptHex), response)
           setPhase('commit')
-        } else {
-          await coordinator.acceptCommitments(combined)
-          const bundle = { kind: 'outruna-tari-vault-commitment-v1', payload: { commitmentsJson: JSON.stringify(combined.map((c) => JSON.parse(c))) } }
-          downloadJson(fileNameFor('commitment', form.attemptHex), bundle)
-          push('commitments bundled — request reveals')
+        } else if (kind === 'commitment' && artifact.attemptHex === signer.attemptHex) {
+          const response = await signer.openReveal(artifact)
+          downloadJson(fileNameFor('reveal', response.attemptHex), response)
           setPhase('reveal')
-        }
-      } else if (kind === 'reveal') {
-        const coordinator = coordinatorRef.current
-        const signer = signerRef.current
-        if (coordinator) {
-          const payload = parseEnvelope(text).payload
-          const list = payload.reveals
-            ? payload.reveals
-            : [payload.revealJson || JSON.stringify(payload)]
-          const combined = list.length === 2 ? list : [...(coordinator._reveals || []), list[0]]
-          coordinator._reveals = combined
-          if (combined.length < 2) {
-            push(`reveal 1/2 recorded`)
-          } else {
-            const proposal = await coordinator.acceptReveals(combined)
-            downloadJson(fileNameFor('proposal', form.attemptHex), proposal)
-            push('proposal exported')
-            setPhase('proposal')
-          }
-        } else if (signer) {
-          const artifact = await signer.openReveal(text)
-          downloadJson(fileNameFor('reveal', form.attemptHex), artifact)
-          push('reveal exported')
-        }
-      } else if (kind === 'proposal') {
-        const signer = await signerFromVault()
-        const display = await signer.reviewProposal(text)
-        setDisplay(display)
-        setPhase('proposal')
-        push('proposal reviewed locally')
-      } else if (kind === 'receipt') {
-        const coordinator = coordinatorRef.current
-        const signer = signerRef.current
-        const payload = parseEnvelope(text).payload
-        if (coordinator) {
-          coordinator.acceptReceipt(payload)
-          push('receipt recorded')
+        } else if (kind === 'proposal' && artifact.attemptHex === signer.attemptHex) {
+          setDisplay(await signer.reviewProposal(artifact))
+          setPhase(signer._receiptArtifact?.session === artifact.session ? 'receipt' : 'proposal')
+        } else if (kind === 'receipt' && artifact.session === signer.proposalArtifact?.session) {
+          signer._receiptArtifact = artifact
           setPhase('receipt')
-        } else if (signer) {
-          signer._receiptArtifact = text
-          push('receipt stored for approval')
-          setPhase('receipt')
-        }
-      } else if (kind === 'gate') {
-        const coordinator = coordinatorRef.current
-        const signer = signerRef.current
-        if (role === 'signer' || (signer && !coordinator)) {
-          const s = await signerFromVault()
-          s._gatesArtifact = text
-          push('gates stored — export partial')
+        } else if (kind === 'gate' && artifact.attemptHex === signer.attemptHex && signer.gate) {
+          signer._gatesArtifact = artifact
           setPhase('sign')
         } else {
-          if (!coordinator) throw new Error('tari.multisig.sweep.coordinatorMissing')
-          const payload = parseEnvelope(text).payload
-          const list = payload.gates ? payload.gates : [payload.gateJson || JSON.stringify(payload)]
-          const combined = list.length === 2 ? list : [...(coordinator._gates || []), list[0]]
-          coordinator._gates = combined
-          if (combined.length < 2) {
-            push('gate 1/2 recorded')
-          } else {
-            await coordinator.acceptGates(combined)
-            downloadJson(fileNameFor('gate', form.attemptHex), {
-              kind: 'outruna-tari-vault-gate-v1',
-              payload: { gatesJson: JSON.stringify(combined.map((g) => JSON.parse(g))) }
-            })
-            push('gates bundled — request partials')
-            setPhase('sign')
-          }
+          throw new Error('tari.multisig.sweep.order')
         }
-      } else if (kind === 'partial') {
-        const coordinator = coordinatorRef.current
-        if (!coordinator) throw new Error('tari.multisig.sweep.coordinatorMissing')
-        const payload = parseEnvelope(text).payload
-        const list = payload.partials ? payload.partials : [payload.partialJson || JSON.stringify(payload)]
-        const combined = list.length === 2 ? list : [...(coordinator._partials || []), list[0]]
-        coordinator._partials = combined
-        if (combined.length < 2) {
-          push('partial 1/2 recorded')
-        } else {
-          const finalArtifact = await coordinator.acceptPartials(combined)
-          downloadJson(fileNameFor('final', form.attemptHex), finalArtifact)
-          push('final transaction exported')
-          setPhase('ready')
-          onStatus?.('ready')
-        }
-      } else {
-        throw new Error('tari.multisig.file.envelope')
+        return
       }
+
+      const coordinator = coordinatorRef.current
+      if (!coordinator) throw new Error('tari.multisig.sweep.coordinatorMissing')
+      if (kind === 'receipt' && coordinator.sessionIdHex && artifact.session === coordinator.sessionIdHex) {
+        coordinator.acceptReceipt(artifact.payload)
+        setPhase('receipt')
+        return
+      }
+      const accept = {
+        commitment: ['session', 'acceptCommitments', 'reveal'],
+        reveal: ['reveal', 'acceptReveals', 'proposal'],
+        gate: ['receipt', 'acceptGates', 'sign'],
+        partial: ['sign', 'acceptPartials', 'ready']
+      }[kind]
+      if (!accept || phase !== accept[0] || artifact.attemptHex !== coordinator.terms.attemptHex ||
+          !coordinator.terms.quorum.includes(artifact.memberIndex)) throw new Error('tari.multisig.sweep.order')
+      const response = artifact.payload[`${kind}Json`]
+      if (typeof response !== 'string') throw new Error('tari.multisig.file.envelope')
+      JSON.parse(response)
+      const responses = coordinator.responses ??= new Map()
+      const round = responses.get(kind) ?? new Map()
+      responses.set(kind, round)
+      const previous = round.get(artifact.memberIndex)
+      if (previous && previous !== response) throw new Error('tari.multisig.sweep.order')
+      round.set(artifact.memberIndex, response)
+      if (round.size < 2) {
+        const missing = coordinator.terms.quorum.find((index) => !round.has(index))
+        setNotice(`${t('tari.vault.whoNeedsToAct')} ${vault.policy.members[missing].fingerprint}`)
+        return
+      }
+      const bundle = await coordinator[accept[1]](coordinator.terms.quorum.map((index) => round.get(index)))
+      if (kind === 'reveal') coordinator.proposalArtifact = bundle
+      downloadJson(fileNameFor(bundle.kind, bundle.attemptHex), bundle)
+      setNotice(null)
+      setPhase(accept[2])
+      if (accept[2] === 'ready') onStatus?.('ready')
     } catch (e) {
       fail(e)
     } finally {
@@ -314,12 +201,15 @@ export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = fal
     const file = event.target.files?.[0]
     event.target.value = ''
     if (!file) return
-    const text = await readFileText(file)
-    let kind = pendingFileKind
     try {
-      kind = parseEnvelope(text).kind.split('-').pop().replace(/-v1$/, '')
-    } catch {}
-    await handleImportedFile(kind, text)
+      const text = await readFileText(file)
+      const artifact = parseEnvelope(text)
+      const kind = Object.keys(FILE_KINDS).find((key) => FILE_KINDS[key] === artifact.kind)
+      if (artifact.version !== 1 || !kind) throw new Error('tari.multisig.file.envelope')
+      await handleImportedFile(kind, text)
+    } catch (e) {
+      fail(e)
+    }
   }
 
   async function signerApprove () {
@@ -329,7 +219,7 @@ export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = fal
       const signer = await signerFromVault()
       if (!signer.proposalArtifact || !signer._receiptArtifact) throw new Error('tari.multisig.sweep.order')
       const artifact = await signer.approve(signer.proposalArtifact, signer._receiptArtifact, signer.revealsJson)
-      downloadJson(fileNameFor('gate', form.attemptHex), artifact)
+      downloadJson(fileNameFor('gate', coordinatorRef.current?.terms.attemptHex), artifact)
       push('gate exported')
       setPhase('approve')
     } catch (e) {
@@ -347,37 +237,9 @@ export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = fal
       const gatesArtifact = signer._gatesArtifact
       if (!gatesArtifact) throw new Error('tari.multisig.sweep.gatesRequired')
       const artifact = await signer.sign(gatesArtifact)
-      downloadJson(fileNameFor('partial', form.attemptHex), artifact)
+      downloadJson(fileNameFor('partial', coordinatorRef.current?.terms.attemptHex), artifact)
       push('partial exported')
       setPhase('sign')
-    } catch (e) {
-      fail(e)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function runRecoveryCheck () {
-    setBusy(true)
-    setError(null)
-    try {
-      await requireVaultWasm()
-      const { WasmWallet } = await import('@chironbuilder/tari-l1-wasm')
-      const wallet = walletRef.current || new WasmWallet(network)
-      walletRef.current = wallet
-      const proposal = coordinatorRef.current?.proposal
-      if (!proposal) throw new Error('tari.multisig.recovery.proposal')
-      const tx = JSON.parse(proposal)
-      const outputJson = JSON.stringify(tx.body.outputs[0])
-      const result = await recipientRecoveryCheck(wallet, {
-        sessionIdHex: coordinatorRef.current.sessionIdHex,
-        recipientAddress: form.recipient,
-        outputJson,
-        amountMicro: form.amountMicro,
-        network
-      })
-      setNotice(result.proves)
-      push('recovery check passed (not an authorization)')
     } catch (e) {
       fail(e)
     } finally {
@@ -391,11 +253,12 @@ export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = fal
     try {
       const coordinator = coordinatorRef.current
       if (!coordinator?.readyToBroadcast()) throw new Error('tari.multisig.sweep.notReady')
-      await broadcastSweep(coordinator.finalTxJson)
+      if (!gatesEnabled) throw new Error(t('tari.vault.vaultFundingDisabled'))
+      if (!broadcastState) await broadcastSweep(coordinator.finalTxJson)
       setBroadcastState('submitted')
       onStatus?.('submitted')
       push('broadcast submitted')
-      const status = await confirmSweep(JSON.parse(coordinator.finalTxJson).body.kernels[0])
+      const status = await confirmSweep(coordinator.finalTxJson)
       setBroadcastState(status.status)
       onStatus?.(status.status)
       push(`status ${status.status}`)
@@ -406,71 +269,76 @@ export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = fal
     }
   }
 
+  function resetRound () {
+    coordinatorRef.current?.assembler?.free?.()
+    signerRef.current?.signer.free?.()
+    coordinatorRef.current = null
+    signerRef.current = null
+    setPhase('idle')
+    setDisplay(null)
+    setBroadcastState(null)
+    setNotice(null)
+    setError(null)
+  }
+
   function exportPending (kind) {
     const coordinator = coordinatorRef.current
-    const signer = signerRef.current
     if (kind === 'session' && coordinator?.sessionJson) {
-      downloadJson(fileNameFor('session', form.attemptHex), coordinator.sessionArtifact())
+      downloadJson(fileNameFor('session', coordinatorRef.current?.terms.attemptHex), coordinator.sessionArtifact())
     } else if (kind === 'proposal' && coordinator?.proposal) {
-      downloadJson(fileNameFor('proposal', form.attemptHex), {
-        kind: 'outruna-tari-vault-proposal-v1',
-        payload: {
-          proposalJson: coordinator.proposal,
-          sessionIdHex: coordinator.sessionIdHex,
-          revealsJson: coordinator.reveals,
-          commitmentsJson: coordinator.commitments
-        }
-      })
+      downloadJson(fileNameFor('proposal', coordinator.terms.attemptHex), coordinator.proposalArtifact)
     } else if (kind === 'final' && coordinator?.finalTxJson) {
-      downloadJson(fileNameFor('final', form.attemptHex), {
+      downloadJson(fileNameFor('final', coordinatorRef.current?.terms.attemptHex), {
         kind: 'outruna-tari-vault-final-v1',
         payload: { transactionJson: coordinator.finalTxJson, sessionIdHex: coordinator.sessionIdHex }
       })
     } else {
       setError('tari.multisig.sweep.nothingToExport')
     }
-    void signer
   }
 
   return (
     <div className='tari-sweep tari-stack'>
       <section className='tari-vault-toolbar'>
-        <button type='button' className={`wallet-segment-tab ${role === 'coordinator' ? 'active' : ''}`} onClick={() => setRole('coordinator')}>
+        <button type='button' className={`wallet-segment-tab ${role === 'coordinator' ? 'active' : ''}`} disabled={busy || phase !== 'idle'} onClick={() => setRole('coordinator')}>
           {t('tari.vault.action.propose')}
         </button>
-        <button type='button' className={`wallet-segment-tab ${role === 'signer' ? 'active' : ''}`} onClick={() => setRole('signer')}>
+        <button type='button' className={`wallet-segment-tab ${role === 'signer' ? 'active' : ''}`} disabled={busy || phase !== 'idle'} onClick={() => setRole('signer')}>
           {t('tari.vault.action.reviewSign')}
         </button>
-        <button type='button' className={`wallet-segment-tab ${role === 'recipient' ? 'active' : ''}`} onClick={() => setRole('recipient')}>
-          {t('tari.vault.action.verifyRecipient')}
-        </button>
+        {phase !== 'idle' && <button type='button' className='wallet-segment-tab' disabled={busy} onClick={resetRound}>
+          {t('common.cancel')}
+        </button>}
       </section>
+
+      <label className='wallet-button wallet-button--secondary'>
+        <Upload size={16} /> {t('tari.vault.importFile')} (vault input)
+        <input type='file' accept='.json,application/json' hidden disabled={busy || phase !== 'idle'} onChange={importVaultInputFile} />
+      </label>
 
       {role === 'coordinator' && (
         <section className='tari-stack'>
           <label className='form-field'>
             <span>{t('tari.vault.reviewDestination')}</span>
-            <input value={form.recipient} onInput={(e) => setForm({ ...form, recipient: e.currentTarget.value })} />
+            <input value={form.recipient} disabled={busy || !!coordinatorRef.current} onInput={(e) => setForm({ ...form, recipient: e.currentTarget.value })} />
           </label>
           <label className='form-field'>
             <span>{t('tari.vault.reviewAmount')}</span>
-            <input value={form.amountMicro} onInput={(e) => setForm({ ...form, amountMicro: e.currentTarget.value })} />
+            <input value={form.amountMicro} disabled={busy || !!coordinatorRef.current} onInput={(e) => setForm({ ...form, amountMicro: e.currentTarget.value })} />
           </label>
           <label className='form-field'>
             <span>{t('tari.vault.reviewFee')}</span>
-            <input value={form.feeMicro} onInput={(e) => setForm({ ...form, feeMicro: e.currentTarget.value })} />
+            <input value={form.feeMicro} disabled={busy || !!coordinatorRef.current} onInput={(e) => setForm({ ...form, feeMicro: e.currentTarget.value })} />
           </label>
-          <label className='wallet-button wallet-button--secondary'>
-            <Upload size={16} /> {t('tari.vault.importFile')} (vault input)
-            <input type='file' accept='.json,application/json' hidden onChange={importVaultInputFile} />
+          <label className='form-field'>
+            <span>{t('tari.vault.quorum')}</span>
+            <select value={form.quorum} disabled={busy || phase !== 'idle' || vault.policy.draft} onChange={(event) => setForm({ ...form, quorum: event.currentTarget.value })}>
+              {[[0, 1], [0, 2], [1, 2]].map((pair) => (
+                <option key={pair.join(',')} value={pair.join(',')}>{pair.map((index) => vault.policy.members[index]?.fingerprint).filter(Boolean).join(', ')}</option>
+              ))}
+            </select>
           </label>
-          <button type='button' className='wallet-button wallet-button--secondary' disabled={busy || !vault?.policy} onClick={createVaultDeposit}>
-            {t('tari.vault.createVault')} (input)
-          </button>
-          <button type='button' className='wallet-button wallet-button--secondary' disabled={busy || !vault?.policy} onClick={fundVaultOnChain}>
-            {t('tari.vault.broadcast')} (fund)
-          </button>
-          <button type='button' className='wallet-button wallet-button--primary' disabled={busy || !input} onClick={startCoordinatorSweep}>
+          <button type='button' className='wallet-button wallet-button--primary' disabled={!gatesEnabled || busy || !input || phase !== 'idle'} onClick={startCoordinatorSweep}>
             <FileJson size={16} /> {t('tari.vault.action.propose')}
           </button>
           <button type='button' className='wallet-button wallet-button--secondary' onClick={() => exportPending('session')}>
@@ -493,39 +361,24 @@ export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = fal
               <div><dt>{t('tari.vault.reviewDestination')}</dt><dd>{display.recipient}</dd></div>
               <div><dt>{t('tari.vault.reviewAmount')}</dt><dd>{display.amountMicro}</dd></div>
               <div><dt>{t('tari.vault.reviewFee')}</dt><dd>{display.feeMicro}</dd></div>
+              <div><dt>{t('tari.vault.network')}</dt><dd>{display.network}</dd></div>
+              <div><dt>{t('tari.vault.quorum')}</dt><dd>{display.quorum?.map((index) => vault.policy.members[index].fingerprint).join(', ')}</dd></div>
             </dl>
           )}
           <p className='tari-vault-hint'>{t('tari.vault.commitmentsAreNotSignatures')}</p>
-          <button type='button' className='wallet-button wallet-button--secondary' disabled={busy} onClick={signerApprove}>
+          <button type='button' className='wallet-button wallet-button--secondary' disabled={!gatesEnabled || busy || !display || phase !== 'receipt'} onClick={signerApprove}>
             {t('tari.vault.action.reviewSign')} → gate
           </button>
-          <button type='button' className='wallet-button wallet-button--secondary' disabled={busy} onClick={signerSign}>
+          <button type='button' className='wallet-button wallet-button--secondary' disabled={!gatesEnabled || busy || phase !== 'sign'} onClick={signerSign}>
             partial
           </button>
         </section>
       )}
 
-      {role === 'recipient' && (
-        <section className='tari-stack'>
-          <p>{t('tari.vault.recoveryCheckNotice')}</p>
-          <button type='button' className='wallet-button' disabled={busy} onClick={runRecoveryCheck}>
-            <ShieldCheck size={16} /> {t('tari.vault.recoveryCheck')}
-          </button>
-        </section>
-      )}
-
       <section className='tari-stack'>
-        <label className='form-field'>
-          <span>{t('tari.vault.importFile')}</span>
-          <select value={pendingFileKind} onChange={(e) => setPendingFileKind(e.currentTarget.value)}>
-            {['session', 'commitment', 'reveal', 'proposal', 'receipt', 'gate', 'partial', 'final'].map((k) => (
-              <option key={k} value={k}>{k}</option>
-            ))}
-          </select>
-        </label>
         <label className='wallet-button wallet-button--secondary'>
           <Upload size={16} /> {t('tari.vault.importFile')}
-          <input ref={fileInput} type='file' accept='.json,application/json,application/vnd.outruna.tari-vault+json' hidden onChange={onFilePicked} />
+          <input type='file' accept='.json,application/json,application/vnd.outruna.tari-vault+json' hidden disabled={!gatesEnabled || busy} onChange={onFilePicked} />
         </label>
       </section>
 
@@ -539,8 +392,8 @@ export function TariVaultSweep ({ vault, network = 'mainnet', gatesEnabled = fal
       </section>
 
       <section className='tari-vault-toolbar'>
-        <button type='button' className='wallet-button' disabled={!gatesEnabled || phase !== 'ready' || busy} onClick={doBroadcast}>
-          <Radio size={16} /> {t('tari.vault.broadcast')}
+        <button type='button' className='wallet-button' disabled={!gatesEnabled || phase !== 'ready' || busy || broadcastState === 'confirmed'} onClick={doBroadcast}>
+          <Radio size={16} /> {t(broadcastState ? 'tari.vault.submitted' : 'tari.vault.broadcast')}
         </button>
         {broadcastState === 'submitted' && <span>{t('tari.vault.submitted')}</span>}
         {broadcastState === 'confirmed' && <span><Check size={16} /> {t('tari.vault.confirmed')}</span>}

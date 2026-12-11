@@ -41,38 +41,16 @@ The Rust policy verifies three ordered, distinct member keys and their proofs of
 
 Signer-local rounds are exposed to JS through opaque `WasmVaultSigner` / `WasmVaultAssembler` types. Private member keys, per-round nonce scalars, output masks and sender-offset shares stay inside Rust. One-time nonce custody is enforced by a request-hash replay cache.
 
-Validation used the workspace preparation script with Tari v6.3.0 at `c0055e8d9666baf89da380e95a93dc9a852e0b38`, Rust 1.100.0, wasm-bindgen 0.2.126, wasm-pack 0.13.1 and Node 26.14.0. Outruna consumes the WASM via a `file:` dependency on `tari-l1-wasm/pkg` (SHA-256 `b125455b3156a22ab5f4bdc39bf0c34611431b08d6b7bc2f53b3e11595fb36cb`).
+The audit used the prepared Tari v6.3.0 workspace at `c0055e8d9666baf89da380e95a93dc9a852e0b38`, Rust 1.100.0, wasm-bindgen 0.2.126, wasm-pack 0.13.1 and Node 26.14.0. Outruna loads the bundler artifact through `file:../tari-l1-wasm/pkg`. The production manifest and emitted Tari WASM both match SHA-256 `525874151fda44fd946907ed66d6d5d38c9c50c5e8478b8bd9bbcc77c2d4d4f3`.
 
-| Command | Result |
+| Check | Result |
 | --- | --- |
-| `cargo test -p tari_l1_wasm --no-fail-fast` | 29 lib + integration suites passed. All three pairs complete the stock script via the WASM API. Single signer, replayed/different nonce requests, coordinator transcript reuse, and wire proto field checks pass. |
-| `wasm-pack build --target bundler/web`, then `node smoke_test.mjs` | All smoke checks passed. |
-| `npm test`, `npm run build`, `npm run verify` | 193 tests (192 pass, 1 skip without funded vault UTXO). Production build verified; dist loads WASM SHA-256 `b125455b3156a22ab5f4bdc39bf0c34611431b08d6b7bc2f53b3e11595fb36cb`. |
-| `cargo build -p minotari_node -p minotari_miner --release` | Succeeded (autotools required for `tari-libtor-src`). |
-| `tests/vault_localnet.rs` against stock LocalNet (`scripts/localnet-vault.sh`) | **PASSED.** Each 2-of-3 pair's sweep was accepted by the stock node, mined, and the recipient wallet recovered the exact output. A single signer cannot open the round. |
+| `cargo test -p tari_l1_wasm --no-fail-fast` | Passed native transaction and round tests, including rejection of a single signer, stale rounds, and coordinator transcript reuse for a second payment. |
+| `wasm-pack build --target bundler`, web bindings via `wasm-bindgen --target web`, `node smoke_test.mjs` | Build and smoke checks passed. |
+| `cargo test -p tari_l1_wasm --features vault-localnet-test --test vault_localnet -- --ignored --nocapture` | Passed against the existing stock v6.3.0 node and miner builds on a fresh isolated LocalNet. The node accepted each of the three quorum pairs, a third member could not occupy a quorum slot, and the separate recipient recovered each mined output. |
+| `npm test` | 194 passed, 0 skipped. The WASM orchestration suite creates a valid synthetic vault UTXO and signs through to a validated transaction. |
+| `npm run build`, `npm run verify` | Passed. The built module resolves the pinned WASM asset. |
 
-Root cause of the earlier submit failure: `wire.rs` encoded `tari.types` field tags, but the gRPC `SubmitTransactionRequest` decodes `tari.rpc` (e.g. `script_signature` is tag 7, not 6; commitments/offsets are raw bytes). The encoder now matches `tari.rpc`.
+The signer review now checks the actual transaction and the local deposit before authorization. Recipient verification uses the participant's existing wallet and can export a receipt without vault membership. The vault stores newly created member keys encrypted with a password.
 
-Release gates for stock-node spend, recipient recovery and malicious-coordinator tests are green. `GATES_ENABLED` is on in `src/components/TariVault.jsx`.
-
-Outruna product path (`src/tari/multisig/sweepFlow.js`, `src/components/TariVaultSweep.jsx`):
-- **Sweep orchestration** over file artifacts (session → commitment → reveal → proposal → receipt → gate → partial → final) with `SweepCoordinator` (holds one-time assembler nonces) and `SweepSigner`.
-- **Recovery check** runs `confirmVaultRecipient` + `verifyVaultRecipientConfirmation` and states that it is recipient-recovery-only, not an authorization.
-- **Broadcast** is explicit (`broadcastSweep` → `rpc.broadcast` after WASM `finalize`); no auto-send. Confirmed via kernel status.
-- Vault funding: `WasmVaultFundingBuilder` / `createVaultInput` build a policy-script UTXO + deposit mask (explicit broadcast). Rotate members: `proposeRotation` sweeps to a new policy; old vault is preserved.
-
-The node integration test `test/tari-vault-sweep-wasm.test.js` loads `pkg-web` and walks the full orchestration; it skips when no funded vault UTXO JSON is available (crypto path is covered by native/WASM suites and `tests/vault_localnet.rs`).
-
-### Remaining-item closure (this pass)
-
-- **Recovery check** in the vault toolbar is real: it imports a proposal/final artifact and runs `recipientRecoveryCheck` (no stub notice-only path).
-- **Three-member enrollment** (`src/tari/multisig/enrollment.js`): create generates an independent local key; join/import invite adds another; local/invite members accumulate to 3; proofs of possession are signed per member and `finalizePolicyRecord` emits the exportable policy.
-- **Inbox** shows one next action plus `whoNeedsToAct` (member fingerprints / pending quorum).
-- **Negative WASM tests**: wrong network/policy, stale attempt/wrong terms, lost nonce state requires a new session, duplicate request bytes return the cached response. LocalNet asserts a non-quorum member cannot take a commitment slot.
-- **Reload / concurrent-style replay** covered by `wasm_lost_nonce_state_requires_new_session` and `wasm_duplicate_request_bytes_return_cached_response`.
-
-- **Create vault input** (`WasmWallet.createVaultInput`): policy-script UTXO + deposit mask, exportable deposit record; Outruna "Create vault input" button. Negative tests cover extra output, wrong fee, unbound/wrong-recipient receipt, reload, and wrong network/policy.
-
-- **On-chain vault funding** (`WasmVaultFundingBuilder`): spends wallet inputs into a policy-script UTXO and returns the deposit record. **Rotate members**: old quorum  sweeps to a new policy script; old vault is preserved. **Multi-tab/reload**: identical-bytes replay + lost-state restart tests.
-
-- **Rotate members**: old quorum `proposeRotation` sweeps the vault input to a new policy-script UTXO; the old vault is preserved with its history. **Multi-tab/reload**: identical-bytes replay plus lost-state restart tests.
+Outruna's funding, signing and broadcast release gate is closed. The LocalNet test drives the stock node from the native test harness. The browser product still needs real wallet-backed funding, durable inbox and submission tracking, and an independent-browser sweep through confirmation. The previous funding button produced an input that had no on-chain UTXO. The optional rotation path remains outside the v1 release.
