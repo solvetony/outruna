@@ -134,9 +134,9 @@ export function TariVaultFunding ({ userId, wallet, vault, gatesEnabled = false,
     setBusy(true)
     try {
       if (!active) throw new Error('tari.multisig.deposit.missing')
-      const prompt = window.prompt(t('tari.vault.fundPassword'))
-      if (!prompt) throw new Error('tari.passwordRequired')
-      const env = await exportFundingDeposit({ userId, vault, depositId: active.id, password: prompt })
+      const secret = password || window.prompt(t('tari.vault.fundPassword'))
+      if (!secret) throw new Error('tari.passwordRequired')
+      const env = await exportFundingDeposit({ userId, vault, depositId: active.id, password: secret })
       downloadJson(fileNameFor(FILE_KINDS.deposit, active.id), env)
       setNotice(t('tari.vault.fundExport'))
     } catch (e) {

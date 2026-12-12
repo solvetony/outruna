@@ -55,6 +55,7 @@ export const tariVaultMessages = {
     importFile: 'Import file',
     exportFile: 'Export file',
     vaultFundingDisabled: 'Funding, signing and broadcast stay disabled until release gates pass',
+    vaultReleased: 'Vault funding, signing and broadcast are enabled. Nothing is sent automatically.',
     action: {
       invite: 'Invite member',
       propose: 'Propose sweep',

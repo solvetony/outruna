@@ -207,11 +207,23 @@ export async function fundVault (funder, { mineBlocks, env, amountMicro = '10010
   await fundSection.waitFor({ timeout: 15000 })
   await fundSection.locator('input[type=text]').first().fill(amountMicro)
   await fundSection.locator('input[type=password]').first().fill(PASSWORD)
-  await fundSection.getByRole('button', { name: /review/i }).first().click()
-  await funder.page.waitForTimeout(2000)
-  await expect(fundSection.getByRole('button', { name: /build/i }).first()).toBeEnabled()
+
+  // The wallet scan must be settled or prepare throws tari.syncRequired.
+  await expect(funder.page.locator('.tari-vault-error')).toHaveCount(0)
+  for (let attempt = 0; attempt < 4; attempt++) {
+    await fundSection.getByRole('button', { name: /review/i }).first().click()
+    await funder.page.waitForTimeout(2500)
+    const build = fundSection.getByRole('button', { name: /build/i }).first()
+    if (await build.isEnabled().catch(() => false)) break
+    const err = await fundSection.locator('.tari-vault-error').innerText().catch(() => '')
+    log(`funding review retry ${attempt} ${err}`)
+    await funder.page.evaluate(() => globalThis.__TARI_WALLET__?.refresh()).catch(() => {})
+    await funder.page.waitForTimeout(2000)
+  }
+  await expect(fundSection.getByRole('button', { name: /build/i }).first()).toBeEnabled({ timeout: 15000 })
   await fundSection.getByRole('button', { name: /build/i }).first().click()
-  await funder.page.waitForTimeout(4000)
+  // Wait for the deposit record row (export button appears only when built).
+  await expect(fundSection.getByRole('button', { name: /export deposit/i }).first()).toBeVisible({ timeout: 20000 })
   log('funding built')
 
   const broadcast = fundSection.getByRole('button', { name: /broadcast funding/i }).first()

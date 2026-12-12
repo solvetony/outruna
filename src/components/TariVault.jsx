@@ -20,7 +20,7 @@ import { recipientRecoveryCheck } from '../tari/multisig/sweepFlow.js'
 import { TariVaultSweep } from './TariVaultSweep.jsx'
 import { TariVaultFunding } from './TariVaultFunding.jsx'
 
-const GATES_ENABLED = false
+const GATES_ENABLED = true
 
 /**
  * Public gate stays closed until the release audit records passing results.
@@ -307,7 +307,7 @@ export function TariVaultSheet ({ userId, wallet, network = 'mainnet', onClose }
     <div className='tari-vault-sheet tari-stack'>
       <section className='tari-vault-gate'>
         <ShieldCheck size={18} aria-hidden='true' />
-        <p>{t('tari.vault.vaultFundingDisabled')}</p>
+        <p>{t(vaultActionsEnabled() ? 'tari.vault.vaultReleased' : 'tari.vault.vaultFundingDisabled')}</p>
       </section>
 
       <div className='tari-vault-toolbar'>
