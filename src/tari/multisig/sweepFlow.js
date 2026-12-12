@@ -3,7 +3,7 @@
 // public transcript messages and the minimum session state needed to reopen.
 
 import { envelope, FILE_KINDS, parseEnvelope } from './files.js'
-import { requireFreshSession, stableTerms } from './round.js'
+import { markConfirmed, requireFreshSession, stableTerms } from './round.js'
 import {
   approve as approveImpl,
   assemblerSession as assemblerSessionImpl,
@@ -367,7 +367,7 @@ export async function broadcastSweep (finalTxJson, { signal } = {}) {
     throw new Error('tari.multisig.sweep.invalidTx')
   }
   await rpcBroadcast(typeof finalTxJson === 'string' ? finalTxJson : JSON.stringify(finalTxJson), signal)
-  return { status: 'submitted', kernel: tx.body.kernels[0] }
+  return { status: 'submitted', kernel: kernelIdentity(finalTxJson) || tx.body.kernels[0] }
 }
 
 /** Confirm a broadcast sweep by kernel location. */
@@ -376,8 +376,49 @@ export async function confirmSweep (finalTxJson, { signal = new AbortController(
   if (!kernel) throw new Error('tari.multisig.sweep.invalidTx')
   const { height } = await tip(signal)
   const status = await kernelStatus(kernel, height, signal)
-  if (status?.location === 'Mined') return { status: 'confirmed', height: status.height }
-  return { status: 'submitted' }
+  if (status?.location === 'Mined') return { status: 'confirmed', height: status.height ?? status.minedHeight ?? null }
+  return { status: 'submitted', location: status?.location || 'NotStored' }
+}
+
+/**
+ * Reconcile a restored round's status by kernel after a reload or an ambiguous
+ * submission response. Only `Mined` becomes Confirmed.
+ */
+export async function reconcileSweepStatus (vault, { signal } = {}) {
+  const round = vault?.inbox?.round
+  if (!round?.finalizedTxJson) return { vault, status: round?.status || null, location: null }
+  const phase = round.phase
+  if (phase === 'ready') {
+    return { vault, status: 'ready', location: null, requiresValidation: true }
+  }
+  if (phase !== 'submitted' && phase !== 'confirmed') {
+    return { vault, status: round.status || phase, location: null }
+  }
+  const result = await confirmSweep(round.finalizedTxJson, { signal })
+  if (result.status === 'confirmed') {
+    return {
+      vault: markConfirmed(vault, result.height),
+      status: 'confirmed',
+      location: 'Mined',
+      height: result.height
+    }
+  }
+  return { vault, status: 'submitted', location: result.location || 'NotStored' }
+}
+
+/**
+ * Validate a restored ready transaction before the UI offers Broadcast.
+ * Throws if the transaction is no longer internally consistent.
+ */
+export function validateRestoredFinal (finalTxJson) {
+  const tx = parseJson(finalTxJson, 'transaction')
+  if (!tx?.body?.outputs?.length || !tx?.body?.kernels?.length) {
+    throw new Error('tari.multisig.sweep.invalidTx')
+  }
+  if (tx.body.outputs.length !== 1 && tx.body.outputs.length !== 2) {
+    throw new Error('tari.multisig.sweep.invalidTx')
+  }
+  return { valid: true, kernel: kernelIdentity(finalTxJson), outputCount: tx.body.outputs.length }
 }
 
 export function sweepTermsFingerprint (terms) {

@@ -1,4 +1,4 @@
-import { createWallet, importOutput, loadWasm, restoreWallet, viewFromFull, walletAddress } from './wallet.js'
+import { createWallet, importOutput, loadWasm, restoreWallet, viewFromFull, walletAddress, walletNetwork } from './wallet.js'
 import * as storage from './storage.js'
 import * as backup from './backup.js'
 import * as rpc from './rpc.js'
@@ -17,7 +17,7 @@ import { buildBurn } from './l2/burn.js'
 import { tickBridge } from './l2/bridge.js'
 import { claimEligible, readBurns, upsertBurn } from './l2/burnStore.js'
 
-const empty = () => ({ address: '', birthdayMs: null, backupExportedAt: null, lastSafeScannedHeight: null, headers: {}, utxos: [], history: [], ootle: null })
+const empty = () => ({ address: '', birthdayMs: null, backupExportedAt: null, lastSafeScannedHeight: null, headers: {}, utxos: [], history: [], ootle: null, network: 'mainnet' })
 
 export class TariWallet {
   constructor (userId, notify = () => {}) {
@@ -73,6 +73,7 @@ export class TariWallet {
     }))
     this.notify({ ...this.data, savedHeight: this.savedHeight, historySnapshot: undefined, history, initialized: !!this.wallet, needsPassword: !!this.wallet && this.needsPassword, unlocked: !!this.spendWallet && Date.now() < this.spendExpiresAt,
       spendExpiresAt: this.spendExpiresAt || null, ready: !this.busy, busy: this.busy, persisted: this.persisted,
+      network: this.data.network || 'mainnet',
       syncing: this.syncing, syncError: this.syncError, error: this.error, known: this.known, displayKnown, displayTotalMicro: this.known ? totalMicro : this.previousTotalMicro, tipHeight: this.tipHeight,
       l2: { address: ootle?.address || '', publicKeyHex: ootle?.publicKeyHex || '', componentAddress: ootle?.componentAddress || '', unlocked: !!this.l2Account, error: this.l2Error,
         totalMicro: ootle?.cachedTotalMicro ?? null, privateMicro: ootle?.cachedPrivateMicro ?? null, cachedAt: ootle?.cachedAt ?? null, divisibility: ootle?.cachedDivisibility ?? 6,
@@ -149,7 +150,7 @@ export class TariWallet {
       } else if (create) {
         const wallet = await createWallet()
         if (this.life.signal.aborted) { wallet.free(); this.check() }
-        this.data = { ...empty(), address: walletAddress(wallet), birthdayMs: Date.now() }
+        this.data = { ...empty(), address: walletAddress(wallet), birthdayMs: Date.now(), network: walletNetwork() }
         try {
           if (!this.storageUnavailable) this.revision = await storage.saveWallet(this.userId, wallet, this.data, null)
         } catch (e) {
@@ -806,6 +807,134 @@ export class TariWallet {
         return wallet.confirmVaultRecipient(sessionIdHex, address, outputJson, amountMicro)
       } finally { if (wallet !== this.legacyWallet) wallet.free() }
     })
+  }
+
+  async prepareVaultFunding (policyRecord, amountMicro) {
+    if (!this.known || this.syncing || this.syncError) throw new Error('tari.syncRequired')
+    const { calculateFee } = await loadWasm()
+    this.check()
+    const amount = typeof amountMicro === 'bigint' ? amountMicro : BigInt(String(amountMicro))
+    const selected = selectInputs(spendable(this.data.utxos, null, this.tipHeight), amount, calculateFee)
+    const policyIdHex = typeof policyRecord === 'string'
+      ? JSON.parse(policyRecord).enrollmentIdHex
+      : policyRecord.enrollmentIdHex
+    return {
+      policyIdHex,
+      network: typeof policyRecord === 'string' ? JSON.parse(policyRecord).network : policyRecord.network,
+      amountMicro: selected.amountMicro.toString(),
+      feeMicro: selected.feeMicro.toString(),
+      totalMicro: selected.totalMicro.toString(),
+      inputs: selected.inputs.map((i) => ({ commitmentHex: i.commitmentHex, valueMicro: i.valueMicro })),
+      inputCommitments: selected.inputs.map((i) => i.commitmentHex)
+    }
+  }
+
+  /** Builds the vault funding transaction. Never broadcasts. Caller seals the returned mask before any network. */
+  async buildVaultFunding (review, policyRecord) {
+    return this.exclusive(async () => {
+      if (!this.spendWallet || Date.now() >= this.spendExpiresAt) { this.lockSpend(); throw new Error('tari.lockExpired') }
+      await this.stopScan()
+      const { calculateFee } = await loadWasm()
+      const tip = await rpc.verifySpendView(this.data.lastSafeScannedHeight, this.data.headers[this.data.lastSafeScannedHeight], this.life.signal)
+      this.check()
+      if (!this.spendWallet || Date.now() >= this.spendExpiresAt) { this.lockSpend(); throw new Error('tari.lockExpired') }
+      if (!this.known || this.syncError || this.conflicted || this.data.lastSafeScannedHeight == null ||
+        tip.height !== this.data.lastSafeScannedHeight) throw new Error('tari.syncRequired')
+      const anchor = await rpc.header(this.data.lastSafeScannedHeight, this.life.signal)
+      if (anchor.hash !== this.data.headers[this.data.lastSafeScannedHeight]) throw new Error('tari.syncRequired')
+      const current = selectInputs(spendable(this.data.utxos, this.handles, tip.height), BigInt(review.amountMicro), calculateFee)
+      if (current.feeMicro !== BigInt(review.feeMicro) ||
+        current.inputs.map((i) => i.commitmentHex).join() !== review.inputCommitments.join()) throw new Error('tari.feeChanged')
+      const policyJson = typeof policyRecord === 'string' ? policyRecord : JSON.stringify(policyRecord)
+      clearTimeout(this.spendTimer)
+      let built
+      try {
+        const { buildVaultFunding: buildImpl } = await import('./multisig/signing.js')
+        const handles = review.inputCommitments.map((hex) => {
+          const handle = this.handles.get(hex)
+          if (!handle) throw new Error('tari.insufficient')
+          return handle
+        })
+        built = await buildImpl(this.spendWallet, policyJson, handles, review.amountMicro, review.feeMicro)
+        if (Date.now() >= this.spendExpiresAt) throw new Error('tari.lockExpired')
+      } finally { this.lockSpend() }
+      this.check()
+      return built
+    })
+  }
+
+  /** Reserves the funding inputs and records the kernel in wallet history. Call after the mask is sealed. */
+  async commitVaultFunding (review, built, { kind = 'vaultFunding', depositId = null } = {}) {
+    return this.exclusive(async () => {
+      const kernel = kernelIdentity(built.transactionJson)
+      if (!kernel) throw new Error('tari.storageError')
+      const tx = {
+        id: crypto.randomUUID(),
+        family: 'tari',
+        network: 'mainnet',
+        symbol: 'XTM',
+        direction: 'out',
+        status: 'pending',
+        repairChecked: true,
+        kernel,
+        createdAt: Date.now(),
+        kind,
+        depositId,
+        amountMicro: String(review.amountMicro),
+        feeMicro: String(built.feeMicro ?? review.feeMicro),
+        changeValueMicro: built.changeValueMicro != null ? String(built.changeValueMicro) : null,
+        changeCommitmentHex: built.changeCommitmentHex || null,
+        inputCommitments: [...review.inputCommitments],
+        signedJson: built.transactionJson
+      }
+      const reserved = new Set(tx.inputCommitments)
+      const next = {
+        ...this.data,
+        utxos: this.data.utxos.map((u) => (reserved.has(u.commitmentHex) ? { ...u, reserved: true } : u)),
+        history: [...this.data.history, tx]
+      }
+      await this.persist(next, true)
+      this.data = next
+      this.reserve()
+      this.emit()
+      return { txId: tx.id, kernel, signedJson: built.transactionJson }
+    })
+  }
+
+  /** Explicit broadcast of a previously built funding transaction. */
+  async broadcastVaultFunding (txId) {
+    return this.exclusive(async () => {
+      const tx = this.data.history.find((entry) => entry.id === txId)
+      if (!tx?.signedJson) throw new Error('tari.syncRequired')
+      if (tx.status !== 'pending') throw new Error('tari.syncRequired')
+      const identity = await storage.storedIdentity(this.userId)
+      if (identity.revision !== this.revision || identity.address !== this.data.address) throw new Error('tari.storageConflict')
+      try {
+        await rpc.broadcast(tx.signedJson, this.life.signal)
+      } catch (e) {
+        if (e.message === 'tari.rejected') {
+          tx.status = 'failed'
+          delete tx.signedJson
+          this.reserve()
+          if (!this.life.signal.aborted) await this.persist()
+        }
+        this.emit()
+        throw e
+      }
+      this.emit()
+      return { status: 'submitted', kernel: tx.kernel, txId: tx.id }
+    })
+  }
+
+  /** Kernel + chain check for a vault funding transaction. */
+  async statusVaultFunding (txId) {
+    const tx = this.data.history.find((entry) => entry.id === txId)
+    if (!tx?.kernel) throw new Error('tari.syncRequired')
+    const height = this.data.lastSafeScannedHeight
+    const hash = this.data.headers[height]
+    await rpc.verifySpendView(height, hash, this.life.signal)
+    const result = await rpc.kernelStatus(tx.kernel, height, this.life.signal)
+    return { location: result?.location || 'NotStored', minedHeight: result?.minedHeight ?? null, status: tx.status, kernel: tx.kernel }
   }
 
   async send (review) {

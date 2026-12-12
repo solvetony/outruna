@@ -249,6 +249,13 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: () => '/json_rpc'
       },
+      // Isolated LocalNet e2e: stock node's HTTP wallet-query service (see
+      // tari-l1-wasm/scripts/localnet-vault-e2e.sh). Same-origin so CSP allows it.
+      '/rpc/tari/localnet': {
+        target: process.env.TARI_VAULT_LOCALNET_HTTP || 'http://127.0.0.1:9003',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/rpc\/tari\/localnet/, '')
+      },
       '/api': {
         target: 'https://outruna.top',
         changeOrigin: true,

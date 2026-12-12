@@ -15,12 +15,17 @@ export function useTariWallet (userId, active) {
     manager.current = value
     attempted.current = false
     value.emit()
+    // Isolated LocalNet e2e drives the manager directly for wallet bootstrap.
+    try {
+      if (globalThis.window?.__VAULT_LOCALNET__ === true) globalThis.__TARI_WALLET__ = value
+    } catch {}
     return () => {
       const done = value.dispose()
       teardown.current = done
       teardowns.set(userId, done)
       done.finally(() => { if (teardowns.get(userId) === done) teardowns.delete(userId) })
       manager.current = null
+      try { if (globalThis.__TARI_WALLET__ === value) globalThis.__TARI_WALLET__ = null } catch {}
     }
   }, [userId])
   useEffect(() => {

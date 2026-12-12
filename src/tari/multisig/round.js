@@ -127,12 +127,14 @@ export function advancePhase (vault, phase, action, pendingFrom = []) {
 export function markReadyToBroadcast (vault, finalizedTxJson, sessionIdHex) {
   return {
     ...vault,
+    status: 'ready',
     inbox: {
       ...vault.inbox,
       action: ACTIONS.broadcast,
       round: {
         ...vault.inbox.round,
         phase: 'ready',
+        status: 'ready',
         finalizedTxJson,
         sessionIdHex,
         pendingFrom: []
@@ -141,7 +143,7 @@ export function markReadyToBroadcast (vault, finalizedTxJson, sessionIdHex) {
   }
 }
 
-export function markBroadcast (vault, txId) {
+export function markBroadcast (vault, txId, kernel = null) {
   return {
     ...vault,
     status: 'submitted',
@@ -151,14 +153,16 @@ export function markBroadcast (vault, txId) {
       round: {
         ...vault.inbox.round,
         phase: 'submitted',
+        status: 'submitted',
         txId,
+        kernel: kernel || vault.inbox.round?.kernel || null,
         pendingFrom: []
       }
     }
   }
 }
 
-export function markConfirmed (vault) {
+export function markConfirmed (vault, minedHeight = null) {
   return {
     ...vault,
     status: 'confirmed',
@@ -167,10 +171,31 @@ export function markConfirmed (vault) {
       action: ACTIONS.done,
       round: {
         ...vault.inbox.round,
-        phase: 'confirmed'
+        phase: 'confirmed',
+        status: 'confirmed',
+        minedHeight: minedHeight ?? vault.inbox.round?.minedHeight ?? null
       }
     }
   }
+}
+
+/** Re-open a persisted round. Live WASM state is gone → caller must start a fresh session to sign. */
+export function restoreRound (vault) {
+  const round = vault?.inbox?.round
+  if (!round) return { vault, requiresFreshSession: false, status: null }
+  return {
+    vault,
+    requiresFreshSession: round.phase !== 'ready' && round.phase !== 'submitted' && round.phase !== 'confirmed',
+    status: round.status || (round.phase === 'ready' || round.phase === 'submitted' || round.phase === 'confirmed' ? round.phase : null),
+    finalizedTxJson: round.finalizedTxJson || null,
+    kernel: round.kernel || null,
+    sessionIdHex: round.sessionIdHex || null,
+    minedHeight: round.minedHeight ?? null
+  }
+}
+
+export function roundStatus (vault) {
+  return vault?.inbox?.round?.status || vault?.status || null
 }
 
 export function requireFreshSession (vault, terms) {

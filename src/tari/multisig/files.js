@@ -9,7 +9,8 @@ export const FILE_KINDS = {
   receipt: 'outruna-tari-vault-receipt-v1',
   gate: 'outruna-tari-vault-gate-v1',
   partial: 'outruna-tari-vault-partial-v1',
-  final: 'outruna-tari-vault-final-v1'
+  final: 'outruna-tari-vault-final-v1',
+  deposit: 'outruna-tari-vault-deposit-v1'
 }
 
 export const VAULT_MIME = 'application/vnd.outruna.tari-vault+json'

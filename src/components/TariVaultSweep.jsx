@@ -2,11 +2,15 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { useI18n } from '../i18n/index.jsx'
 import { Download, Upload, Radio, Check, FileJson } from 'lucide-preact'
 import { downloadJson, FILE_KINDS, fileNameFor, parseEnvelope, readFileText } from '../tari/multisig/files.js'
+import { DEPOSIT_STATUS, spendableDeposits } from '../tari/multisig/deposit.js'
+import { restoreRound, markBroadcast, markConfirmed } from '../tari/multisig/round.js'
 import {
   SweepCoordinator,
   SweepSigner,
   broadcastSweep,
-  confirmSweep
+  confirmSweep,
+  reconcileSweepStatus,
+  validateRestoredFinal
 } from '../tari/multisig/sweepFlow.js'
 import { requireVaultWasm } from '../tari/multisig/signing.js'
 
@@ -29,6 +33,7 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
   const [phase, setPhase] = useState('idle')
   const [display, setDisplay] = useState(null)
   const [broadcastState, setBroadcastState] = useState(null)
+  const [restored, setRestored] = useState(null)
   const coordinatorRef = useRef(null)
   const signerRef = useRef(null)
 
@@ -36,6 +41,72 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
     coordinatorRef.current?.assembler?.free?.()
     signerRef.current?.signer.free?.()
   }, [])
+
+  // Prefer a confirmed deposit from the vault store; file import remains a fallback.
+  useEffect(() => {
+    const confirmed = spendableDeposits(vault?.deposits)
+    if (confirmed.length && !input?.fromStore) {
+      const deposit = confirmed[confirmed.length - 1]
+      // The mask is sealed at rest; the coordinator unseals it via export or a
+      // live session. Until then we only surface the confirmed output.
+      if (deposit.outputJson) {
+        setInput((prev) => prev || {
+          outputJson: typeof deposit.outputJson === 'string' ? deposit.outputJson : JSON.stringify(deposit.outputJson),
+          depositId: deposit.id,
+          fromStore: true,
+          needsMask: !deposit.inputMaskHex
+        })
+      }
+    }
+  }, [vault?.deposits])
+
+  // Restore a persisted round after reload: surface status and a fresh-session requirement.
+  useEffect(() => {
+    const state = restoreRound(vault)
+    setRestored(state)
+    if (state.status === 'ready' && state.finalizedTxJson) {
+      try {
+        validateRestoredFinal(state.finalizedTxJson)
+        setPhase('ready')
+        setBroadcastState('ready')
+      } catch {
+        setNotice(t('tari.multisig.session.stale'))
+      }
+    } else if (state.status === 'submitted') {
+      setPhase('submitted')
+      setBroadcastState('submitted')
+    } else if (state.status === 'confirmed') {
+      setPhase('confirmed')
+      setBroadcastState('confirmed')
+    } else if (state.requiresFreshSession && vault?.inbox?.round) {
+      setNotice(t('tari.multisig.session.stale'))
+    }
+  }, [vault?.inbox?.round?.phase, vault?.inbox?.round?.status])
+
+  // Kernel reconcile after reload / ambiguous submission. Confirmed only after Mined.
+  useEffect(() => {
+    if (!restored?.finalizedTxJson || restored.status !== 'submitted') return
+    let cancelled = false
+    const tick = async () => {
+      try {
+        const result = await reconcileSweepStatus(vault)
+        if (cancelled) return
+        if (result.status === 'confirmed') {
+          setBroadcastState('confirmed')
+          setPhase('confirmed')
+          onStatus?.('confirmed')
+        } else if (result.location) {
+          setBroadcastState('submitted')
+        }
+      } catch {}
+    }
+    tick()
+    const timer = setInterval(tick, 15000)
+    return () => {
+      cancelled = true
+      clearInterval(timer)
+    }
+  }, [restored?.status, restored?.finalizedTxJson])
 
   const push = (line) => setLog((prev) => [...prev, `${new Date().toLocaleTimeString()} ${line}`])
   const fail = (e) => {
@@ -51,7 +122,7 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
     try {
       const text = await readFileText(file)
       const parsed = parseEnvelope(text)
-      if (parsed.kind !== 'outruna-tari-vault-deposit-v1') throw new Error('tari.multisig.file.envelope')
+      if (parsed.kind !== FILE_KINDS.deposit && parsed.kind !== 'outruna-tari-vault-deposit-v1') throw new Error('tari.multisig.file.envelope')
       const payload = parsed.payload
       const output = payload.outputJson
         ? (typeof payload.outputJson === 'string' ? JSON.parse(payload.outputJson) : payload.outputJson)
@@ -74,6 +145,7 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
     try {
       await requireVaultWasm()
       if (!input) throw new Error('tari.multisig.vaultInput.required')
+      if (!input.inputMaskHex) throw new Error('tari.multisig.vaultInput.mask')
       if (!form.recipient || !form.amountMicro || !form.feeMicro) throw new Error('tari.multisig.sweep.terms')
       const coordinator = new SweepCoordinator({
         policyRecord: JSON.stringify(vault.policy),
@@ -252,13 +324,18 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
     setError(null)
     try {
       const coordinator = coordinatorRef.current
-      if (!coordinator?.readyToBroadcast()) throw new Error('tari.multisig.sweep.notReady')
+      const restoredTx = restored?.finalizedTxJson
+      const finalTx = coordinator?.finalTxJson || restoredTx
+      if (!finalTx) throw new Error('tari.multisig.sweep.notReady')
+      if (restoredTx && !coordinator) validateRestoredFinal(restoredTx)
       if (!gatesEnabled) throw new Error(t('tari.vault.vaultFundingDisabled'))
-      if (!broadcastState) await broadcastSweep(coordinator.finalTxJson)
-      setBroadcastState('submitted')
-      onStatus?.('submitted')
-      push('broadcast submitted')
-      const status = await confirmSweep(coordinator.finalTxJson)
+      if (!broadcastState || broadcastState === 'ready') {
+        await broadcastSweep(finalTx)
+        setBroadcastState('submitted')
+        onStatus?.('submitted')
+        push('broadcast submitted')
+      }
+      const status = await confirmSweep(finalTx)
       setBroadcastState(status.status)
       onStatus?.(status.status)
       push(`status ${status.status}`)
@@ -392,12 +469,12 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
       </section>
 
       <section className='tari-vault-toolbar'>
-        <button type='button' className='wallet-button' disabled={!gatesEnabled || phase !== 'ready' || busy || broadcastState === 'confirmed'} onClick={doBroadcast}>
+        <button type='button' className='wallet-button' disabled={!gatesEnabled || (!coordinatorRef.current?.readyToBroadcast() && broadcastState !== 'ready') || busy || broadcastState === 'confirmed'} onClick={doBroadcast}>
           <Radio size={16} /> {t(broadcastState ? 'tari.vault.submitted' : 'tari.vault.broadcast')}
         </button>
         {broadcastState === 'submitted' && <span>{t('tari.vault.submitted')}</span>}
         {broadcastState === 'confirmed' && <span><Check size={16} /> {t('tari.vault.confirmed')}</span>}
-        {phase === 'ready' && <span>{t('tari.vault.readyToBroadcast')}</span>}
+        {(phase === 'ready' || broadcastState === 'ready') && <span>{t('tari.vault.readyToBroadcast')}</span>}
       </section>
       <p className='tari-vault-hint'>{t('tari.vault.broadcastNotice')}</p>
     </div>

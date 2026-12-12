@@ -2,9 +2,28 @@ export const apiBase = 'https://outruna.top'
 export const apiVersion = 'v1'
 export const apiRoot = `${import.meta.env?.DEV ? '' : apiBase}/api/${apiVersion}`
 
+/**
+ * Isolated LocalNet e2e points the wallet at the stock node's HTTP wallet-query
+ * service (default port 9003). Production keeps the public RPC gateway.
+ */
+function tariRpcBase () {
+  try {
+    if (globalThis.window?.__TARI_RPC__) return String(globalThis.window.__TARI_RPC__).replace(/\/$/, '')
+    const params = new URLSearchParams(globalThis.location?.search || '')
+    const override = params.get('tariRpc')
+    if (override) return String(override).replace(/\/$/, '')
+  } catch {}
+  return 'https://rpc.tari.com'
+}
+
+export function tariBroadcastUrl () {
+  const base = tariRpcBase()
+  return base === 'https://rpc.tari.com' ? '/rpc/tari/mainnet/json_rpc' : `${base}/json_rpc`
+}
+
 export const api = {
   tariFaucet: { status: `${apiRoot}/tari/faucet`, claim: `${apiRoot}/tari/faucet/claim` },
-  tariBroadcast: '/rpc/tari/mainnet/json_rpc',
+  get tariBroadcast () { return tariBroadcastUrl() },
   version: `${apiBase}/napi/version`,
   telegram: {
     verify: `${apiRoot}/telegram/verify`
@@ -45,7 +64,7 @@ export const api = {
 
 export const externalUrls = {
   turnstile: 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit',
-  tariRpc: 'https://rpc.tari.com',
+  get tariRpc () { return tariRpcBase() },
   tariOotleIndexer: 'https://indexer-a.ootle.tari.com',
   appOrigin: apiBase,
   github: 'https://github.com/solvetony/outruna',

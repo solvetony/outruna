@@ -33,7 +33,7 @@ export function pause (ms, signal) {
   })
 }
 
-export async function request (url, { signal, body, delays = [2000, 5000, 15000, 30000] } = {}) {
+export async function request (url, { signal, body, cache, delays = [2000, 5000, 15000, 30000] } = {}) {
   for (let attempt = 0; ; attempt++) {
     signal?.throwIfAborted()
     const controller = new AbortController()
@@ -42,7 +42,7 @@ export async function request (url, { signal, body, delays = [2000, 5000, 15000,
     const timer = setTimeout(abort, 30000)
     let retry = true
     try {
-      const response = await fetch(url, { method: body ? 'POST' : 'GET', credentials: 'omit', referrerPolicy: 'no-referrer',
+      const response = await fetch(url, { method: body ? 'POST' : 'GET', credentials: 'omit', referrerPolicy: 'no-referrer', cache,
         headers: body ? { 'Content-Type': 'application/json' } : { Accept: 'application/json' },
         body: body ? JSON.stringify(body) : undefined, signal: controller.signal })
       if (!response.ok) {
@@ -72,7 +72,7 @@ function timestamp (value, fresh = false) {
 }
 
 export async function tip (signal) {
-  const j = await get('get_tip_info', {}, signal)
+  const j = await request(`${externalUrls.tariRpc}/get_tip_info`, { signal, cache: 'no-store' })
   if (j?.is_synced !== true) throw new Error('tari.syncRequired')
   return { height: integer(j.metadata?.best_block_height), hash: bytesHex(j.metadata?.best_block_hash, 32), prunedHeight: integer(j.metadata?.pruned_height), timestamp: timestamp(j.metadata?.timestamp, true) }
 }
@@ -172,7 +172,7 @@ export async function kernelStatus (kernel, tipHeight, signal) {
   if (!/^[a-f0-9]{64}$/i.test(kernel?.nonce) || !/^[a-f0-9]{64}$/i.test(kernel?.signature)) return null
   const bounded = AbortSignal.any([signal, AbortSignal.timeout(5000)])
   const query = new URLSearchParams({ excess_sig_nonce: kernel.nonce, excess_sig_sig: kernel.signature })
-  const result = await request(`${externalUrls.tariRpc}/transactions?${query}`, { signal: bounded, delays: [] })
+  const result = await request(`${externalUrls.tariRpc}/transactions?${query}`, { signal: bounded, cache: 'no-store', delays: [] })
   if (result.location === 'NotStored' || result.location === 'InMempool') return { location: result.location }
   if (result.location !== 'Mined' || result.mined_height == null) return null
   const height = integer(result.mined_height)

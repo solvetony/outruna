@@ -8,6 +8,7 @@
     "build": "node scripts/write-version.cjs && vite build --minify false --logLevel warn && node scripts/create-dist-manifest.cjs && bash scripts/sign-dist-manifest.sh && bash scripts/verify-dist.sh",
     "verify": "bash scripts/verify-dist.sh",
     "test": "node --test test/*.test.js",
+    "test:e2e:vault": "playwright test --config=playwright.vault.config.js",
     "test:visual": "playwright test",
     "test:visual:login": "RUN_LIVE_EMAIL=1 playwright test login.spec.js --project=mobile",
     "test:visual:compare": "VISUAL_COMPARE=1 playwright test",

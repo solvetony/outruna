@@ -176,3 +176,79 @@ test('concurrent-style tabs share one cached response per request hash', async (
   const unique = new Set(results.map((r) => payloadOf(r).commitmentJson))
   assert.equal(unique.size, 1, 'concurrent identical requests must not mint distinct nonces')
 })
+
+test('reload after ready: restoreRound flags that WASM state is gone and requires a fresh session', async () => {
+  const { emptyVault, startRound, markReadyToBroadcast, restoreRound } = await import('../src/tari/multisig/round.js')
+  let vault = emptyVault({ kind: 'outruna-tari-vault-policy-v1', network: 'esmeralda', threshold: 2, members: [{}, {}, {}], proofs: [{}, {}, {}], enrollmentIdHex: '99'.repeat(32) }, '11'.repeat(32))
+  vault = startRound(vault, {
+    attemptHex: '01'.repeat(32),
+    quorum: [0, 1],
+    input: { hash: 'ee'.repeat(32) },
+    recipient: 'esmeralda1q',
+    amountMicro: 1000n,
+    feeMicro: 10n,
+    sessionJson: '{}',
+    assemblerSecret: { secret: true }
+  })
+  vault = markReadyToBroadcast(vault, '{"body":{"outputs":[{}],"kernels":[{}]}}', 'cd'.repeat(32))
+  const restored = restoreRound(vault)
+  assert.equal(restored.status, 'ready')
+  assert.equal(restored.requiresFreshSession, false, 'a ready tx can be re-broadcast after validation')
+  assert.ok(restored.finalizedTxJson)
+})
+
+test('reload mid-round: restoreRound requires a fresh session', async () => {
+  const { emptyVault, startRound, restoreRound } = await import('../src/tari/multisig/round.js')
+  const vault = startRound(emptyVault({ enrollmentIdHex: '99'.repeat(32) }, '11'.repeat(32)), {
+    attemptHex: '01'.repeat(32),
+    quorum: [0, 1],
+    input: { hash: 'ee'.repeat(32) },
+    recipient: 'esmeralda1q',
+    amountMicro: 1000n,
+    feeMicro: 10n,
+    sessionJson: '{}'
+  })
+  const restored = restoreRound(vault)
+  assert.equal(restored.requiresFreshSession, true)
+})
+
+test('broadcast lifecycle persists kernel and only Confirmed after chain proof', async () => {
+  const {
+    emptyVault,
+    startRound,
+    markReadyToBroadcast,
+    markBroadcast,
+    markConfirmed,
+    roundStatus
+  } = await import('../src/tari/multisig/round.js')
+  let vault = emptyVault({ enrollmentIdHex: '99'.repeat(32) }, '11'.repeat(32))
+  vault = startRound(vault, {
+    attemptHex: '01'.repeat(32),
+    quorum: [0, 1],
+    input: { hash: 'ee'.repeat(32) },
+    recipient: 'esmeralda1q',
+    amountMicro: 1000n,
+    feeMicro: 10n,
+    sessionJson: '{}'
+  })
+  vault = markReadyToBroadcast(vault, '{"body":{"outputs":[{}],"kernels":[{}]}}', 'cd'.repeat(32))
+  assert.equal(roundStatus(vault), 'ready')
+
+  const kernel = { nonce: 'ee'.repeat(32), signature: 'ff'.repeat(32) }
+  vault = markBroadcast(vault, 'tx-1', kernel)
+  assert.equal(roundStatus(vault), 'submitted')
+  assert.deepEqual(vault.inbox.round.kernel, kernel)
+  assert.equal(vault.inbox.round.txId, 'tx-1')
+
+  vault = markConfirmed(vault, 42)
+  assert.equal(roundStatus(vault), 'confirmed')
+  assert.equal(vault.inbox.round.minedHeight, 42)
+})
+
+test('validateRestoredFinal rejects a malformed ready transaction', async () => {
+  const { validateRestoredFinal } = await import('../src/tari/multisig/sweepFlow.js')
+  const ok = validateRestoredFinal('{"body":{"outputs":[{}],"kernels":[{"excess_sig":{"public_nonce":"ee","signature":"ff"}}]}}')
+  assert.equal(ok.valid, true)
+  assert.throws(() => validateRestoredFinal('{"body":{"outputs":[]}}'), /invalidTx/)
+  assert.throws(() => validateRestoredFinal('null'), /transaction|invalid/)
+})

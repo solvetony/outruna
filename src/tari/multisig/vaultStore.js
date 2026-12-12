@@ -115,7 +115,7 @@ export async function deleteVault (userId, vaultId) {
 }
 
 function stripTransient (vault) {
-  // Never persist raw private nonces or assembler secrets that are not sealed.
+  // Never persist raw private nonces, assembler secrets, or plaintext input masks.
   const round = vault?.inbox?.round
     ? {
         ...vault.inbox.round,
@@ -124,13 +124,26 @@ function stripTransient (vault) {
         cachedResponses: undefined
       }
     : null
+  const deposits = (vault?.deposits || []).map((d) => {
+    const copy = { ...d }
+    delete copy.inputMaskHex
+    return copy
+  })
   return {
     ...vault,
+    deposits,
     inbox: {
       ...vault.inbox,
       round
     }
   }
+}
+
+export function upsertDeposit (vault, deposit) {
+  if (!vault || !deposit?.id) throw new Error('tari.multisig.deposit.missing')
+  const deposits = (vault.deposits || []).filter((d) => d.id !== deposit.id)
+  deposits.push(deposit)
+  return { ...vault, deposits }
 }
 
 export function describeBackupRequirements (t) {

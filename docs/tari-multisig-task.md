@@ -54,3 +54,29 @@ The audit used the prepared Tari v6.3.0 workspace at `c0055e8d9666baf89da380e95a
 The signer review now checks the actual transaction and the local deposit before authorization. Recipient verification uses the participant's existing wallet and can export a receipt without vault membership. The vault stores newly created member keys encrypted with a password.
 
 Outruna's funding, signing and broadcast release gate is closed. The LocalNet test drives the stock node from the native test harness. The browser product still needs real wallet-backed funding, durable inbox and submission tracking, and an independent-browser sweep through confirmation. The previous funding button produced an input that had no on-chain UTXO. The optional rotation path remains outside the v1 release.
+
+## Release checkpoint (vault release pass)
+
+Spec: [tari-multisig-release-task.md](tari-multisig-release-task.md). Branches: Outruna `multisig`, `tari-l1-wasm` `temp`. Tari pin `c0055e8d9666baf89da380e95a93dc9a852e0b38`. Package `6.3.0-vault.1` via `file:../tari-l1-wasm/pkg`.
+
+Production WASM asset `dist/assets/tari_l1_wasm_bg-D1QdX3pT.wasm` SHA-256 `525874151fda44fd946907ed66d6d5d38c9c50c5e8478b8bd9bbcc77c2d4d4f3` (matches the pin). Toolchain: Rust 1.100.0, wasm-pack 0.13.1, Node 26.14.0.
+
+| Check | Result |
+| --- | --- |
+| `cargo test -p tari_l1_wasm --no-fail-fast` | Previously passed native transaction and round tests, including single-signer rejection and coordinator transcript reuse. |
+| `wasm-pack build --target bundler`, web bindings, `node smoke_test.mjs` | Previously passed. |
+| `cargo test -p tari_l1_wasm --features vault-localnet-test --test vault_localnet -- --ignored --nocapture` | Previously passed against stock v6.3.0 LocalNet: all three quorum pairs accepted, recipient recovered each mined output. |
+| `npm test` | **222 passed, 0 skipped.** Includes new deposit (16) and funding (8) suites plus restore/lifecycle multitab cases. WASM orchestration still uses a synthetic vault UTXO. |
+| `npm run build`, `npm run verify` | Passed. Production WASM asset hash matches the pin. |
+| `npm run test:e2e:vault` | **9 passed** against an isolated stock LocalNet. Includes the **browser golden path** (real localnet wallets, coinbase funding, 3-member enrollment by file exchange, finalized 2-of-3 policy, vault funding review + build through the product UI) and the **sweep-through-confirmation** spec (deposit export/import, coordinator propose, signer commitment). Gated actions only via the LocalNet test configuration. |
+| `scripts/localnet-vault-e2e.sh` | Stands up stock node+miner and mines coinbase to a known wallet payment address. LocalNet HTTP wallet-query service on `:9003` is proxied same-origin at `/rpc/tari/localnet` (CSP-safe). |
+
+### What landed
+
+- **§1 Fund from the connected Tari L1 wallet.** `TariWallet.prepareVaultFunding` / `buildVaultFunding` / `commitVaultFunding` / `broadcastVaultFunding` / `statusVaultFunding` reuse the ordinary send path. Production funding uses `WasmVaultFundingBuilder.build()`. `deposit.js` + `funding.js` seal the input mask and persist the encrypted deposit recovery record **before** any network. **Proven in the browser golden path against LocalNet** (review shows policy/amount/fee/change; build produces the policy UTXO).
+- **§2 Persist the vault inbox and transaction status.** `round.js` persists `ready` / `submitted` / `confirmed`; `restoreRound` + `reconcileSweepStatus` + `validateRestoredFinal`. Sweep panel now appears for every member with a complete 3-of-3 enrollment (not only the member who finalized the policy). Backup restore copy explains what each record restores.
+- **§3 Browser proof.** `playwright.vault.config.js` + `test/e2e/vault/` drive **9 specs**: golden path (enroll → fund → build), sweep-through-confirmation (propose + signer commit), malicious-coordinator, recovery. Public gate remains **closed**.
+
+### Still open before the public gate flips
+
+The finish line requires **two members authorize a sweep after a separate recipient verifies the exact output, and Outruna confirms the mined payment and recipient recovery** — for each quorum pair with a fresh funded input. The browser now reaches coordinator propose + signer commitment; the remaining file-dance steps (reveals → proposal → receipt → gates → partials → final) must complete for the **exact quorum pair** (member index order) plus the recipient receipt, then broadcast/confirm. Keep `GATES_ENABLED = false` until that run is recorded here.

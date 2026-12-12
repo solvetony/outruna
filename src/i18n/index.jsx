@@ -1045,7 +1045,7 @@ for (const [locale, setup] of Object.entries(setupMessages)) translations[locale
 for (const [locale, faucet] of Object.entries(faucetMessages)) translations[locale] = mergeMessages(translations[locale], { faucet })
 for (const [locale, theme] of Object.entries(themeMessages)) translations[locale] = mergeMessages(translations[locale], { theme })
 for (const [locale, tari] of Object.entries(tariPasswordMessages)) translations[locale] = mergeMessages(translations[locale], { tari })
-for (const [locale, tari] of Object.entries(tariVaultMessages)) translations[locale] = mergeMessages(translations[locale], { tari })
+for (const [locale, vault] of Object.entries(tariVaultMessages)) translations[locale] = mergeMessages(translations[locale], { tari: { vault } })
 for (const [locale, tari] of Object.entries(tariL2Messages)) translations[locale] = mergeMessages(translations[locale], { tari })
 for (const [locale, safety] of Object.entries(transactionSafetyTranslations)) translations[locale] = mergeMessages(translations[locale], { safety })
 for (const [locale, tari] of Object.entries(backupVerificationMessages)) translations[locale] = mergeMessages(translations[locale], { tari })

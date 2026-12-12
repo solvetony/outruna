@@ -38,14 +38,24 @@ export function walletAddress (wallet) {
   try { return address.toBase58() } finally { address.free() }
 }
 
+export function walletNetwork () {
+  try {
+    if (globalThis.window?.__TARI_NETWORK__) return String(globalThis.window.__TARI_NETWORK__)
+    const params = new URLSearchParams(globalThis.location?.search || '')
+    return params.get('tariNetwork') || 'mainnet'
+  } catch {
+    return 'mainnet'
+  }
+}
+
 export async function createWallet () {
   const { WasmWallet } = await loadWasm()
-  return new WasmWallet('mainnet')
+  return new WasmWallet(walletNetwork())
 }
 
 export async function restoreWallet (backupHex) {
   const { WasmWallet } = await loadWasm()
-  return WasmWallet.fromBackupHex(backupHex, 'mainnet')
+  return WasmWallet.fromBackupHex(backupHex, walletNetwork())
 }
 
 export function importOutput (wallet, o) {

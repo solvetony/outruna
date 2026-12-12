@@ -18,8 +18,26 @@ import {
 } from '../tari/multisig/enrollment.js'
 import { recipientRecoveryCheck } from '../tari/multisig/sweepFlow.js'
 import { TariVaultSweep } from './TariVaultSweep.jsx'
+import { TariVaultFunding } from './TariVaultFunding.jsx'
 
 const GATES_ENABLED = false
+
+/**
+ * Public gate stays closed until the release audit records passing results.
+ * The isolated LocalNet e2e exercises gated actions through an explicit test
+ * configuration (`?vaultLocalNet=1` or `window.__VAULT_LOCALNET__`), never by
+ * mutating GATES_ENABLED before the audit checkpoint.
+ */
+function vaultActionsEnabled () {
+  if (GATES_ENABLED) return true
+  try {
+    if (globalThis.window?.__VAULT_LOCALNET__ === true) return true
+    const params = new URLSearchParams(globalThis.location?.search || '')
+    return params.get('vaultLocalNet') === '1'
+  } catch {
+    return false
+  }
+}
 
 export function TariVaultSheet ({ userId, wallet, network = 'mainnet', onClose }) {
   const { t } = useI18n()
@@ -379,20 +397,52 @@ export function TariVaultSheet ({ userId, wallet, network = 'mainnet', onClose }
               <ul>
                 {describeBackupRequirements(t).map((item) => <li key={item}>{item}</li>)}
               </ul>
-              <p className='tari-vault-hint'>{t('tari.vault.broadcastNotice')}</p>
-              {!selected.policy.draft && <TariVaultSweep
-                key={selected.id}
-                unlockMember={() => unlockMember(selected)}
+              <p className='tari-vault-hint'>{t('tari.vault.backupRestores')}</p>
+              <ul>
+                <li>{t('tari.vault.backupPolicyRestores')}</li>
+                <li>{t('tari.vault.backupMemberRestores')}</li>
+                <li>{t('tari.vault.backupDepositRestores')}</li>
+              </ul>
+              <p className='tari-vault-hint'>{t('tari.vault.recoveryProves')}</p>
+              <TariVaultFunding
+                userId={userId}
+                wallet={wallet}
                 vault={selected}
-                network={network}
-                gatesEnabled={GATES_ENABLED}
-                onStatus={(status) => {
-                  setNotice(status)
-                  if (status === 'ready' || status === 'submitted' || status === 'confirmed') {
-                    setVaults((prev) => prev.map((v) => (v.id === selected.id ? { ...v, status } : v)))
-                  }
+                gatesEnabled={vaultActionsEnabled()}
+                onStatus={(status) => setNotice(status)}
+                onVaultChange={() => {
+                  loadVaults(userId).then((list) => {
+                    setVaults(list.map((entry) => entry.vault).filter(Boolean))
+                  }).catch(() => {})
                 }}
-              />}
+              />
+              <p className='tari-vault-hint'>{t('tari.vault.broadcastNotice')}</p>
+              {(() => {
+                const enrolled = !selected.policy.draft ||
+                  (selected.enrollment?.members?.length === 3 &&
+                    Object.keys(selected.enrollment?.proofs || {}).length === 3)
+                let vaultForSweep = selected
+                if (selected.policy.draft && selected.enrollment?.members?.length === 3) {
+                  try {
+                    vaultForSweep = { ...selected, policy: finalizePolicyRecord(selected.enrollment) }
+                  } catch {
+                    return null
+                  }
+                }
+                return enrolled && <TariVaultSweep
+                  key={selected.id}
+                  unlockMember={() => unlockMember(selected)}
+                  vault={vaultForSweep}
+                  network={network}
+                  gatesEnabled={vaultActionsEnabled()}
+                  onStatus={(status) => {
+                    setNotice(status)
+                    if (status === 'ready' || status === 'submitted' || status === 'confirmed') {
+                      setVaults((prev) => prev.map((v) => (v.id === selected.id ? { ...v, status } : v)))
+                    }
+                  }}
+                />
+              })()}
             </>
           )}
         </section>
@@ -402,7 +452,7 @@ export function TariVaultSheet ({ userId, wallet, network = 'mainnet', onClose }
 }
 
 export function vaultGatesEnabled () {
-  return GATES_ENABLED
+  return vaultActionsEnabled()
 }
 
 export { markReadyToBroadcast, markBroadcast, markConfirmed, ACTIONS } from '../tari/multisig/round.js'

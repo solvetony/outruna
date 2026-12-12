@@ -79,8 +79,9 @@ test('tip and spend view fail closed on stale, missing and inconsistent chain da
       await assert.rejects(tip(), /syncRequired/)
     }
     for (const disagreement of ['height', 'hash', 'timestamp', null]) {
-      globalThis.fetch = async (url) => {
+      globalThis.fetch = async (url, { cache }) => {
         const isTip = url.includes('get_tip_info')
+        if (isTip) assert.equal(cache, 'no-store')
         const data = isTip ? tipData(10, timestamp) : headerData(10, timestamp)
         if (disagreement === 'height' && isTip) data.metadata.best_block_height--
         if (disagreement === 'hash') data.metadata ? data.metadata.best_block_hash = hash(20) : data.hash = hash(20)
@@ -254,4 +255,25 @@ test('CSP restricts active content and wallet data uses only the controlled prox
   assert.ok(!policy.includes('connect-src *'))
   assert.deepEqual(externalUrls.coinGeckoCorsProxies, [externalUrls.coinGeckoCorsProxy])
   assert.ok(!(await readFile(new URL('../src/components/TariWallet.jsx', import.meta.url), 'utf8')).includes('dangerouslySetInnerHTML'))
+})
+
+test('kernel lookup observes mining after a mempool response', async () => {
+  const { kernelStatus } = await import('../src/tari/rpc.js')
+  const original = globalThis.fetch
+  const timestamp = now()
+  const signal = new AbortController().signal
+  const kernel = { nonce: hash(1), signature: hash(2) }
+  let mined = false
+  try {
+    globalThis.fetch = async (url, { cache }) => {
+      if (!url.includes('/transactions?')) return Response.json(headerData(10, timestamp))
+      assert.equal(cache, 'no-store')
+      return Response.json(mined
+        ? { location: 'Mined', mined_height: 10, mined_header_hash: hash(10) }
+        : { location: 'InMempool' })
+    }
+    assert.deepEqual(await kernelStatus(kernel, 10, signal), { location: 'InMempool' })
+    mined = true
+    assert.deepEqual(await kernelStatus(kernel, 10, signal), { location: 'Mined', height: 10 })
+  } finally { globalThis.fetch = original }
 })
