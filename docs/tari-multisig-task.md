@@ -57,18 +57,18 @@ Outruna's funding, signing and broadcast release gate is closed. The LocalNet te
 
 ## Release checkpoint (vault release pass)
 
-Spec: [tari-multisig-release-task.md](tari-multisig-release-task.md). Branches: Outruna `multisig`, `tari-l1-wasm` `temp`. Tari pin `c0055e8d9666baf89da380e95a93dc9a852e0b38`. Package `6.3.0-vault.1` via `file:../tari-l1-wasm/pkg`.
+Spec: [tari-multisig-release-task.md](tari-multisig-release-task.md). Branches: Outruna `multisig`, `tari-l1-wasm` `temp` @ `34e4729f9d34222a2210f9a804e393950080651b`. Tari pin `c0055e8d9666baf89da380e95a93dc9a852e0b38`. Package `6.3.0-vault.2` via `file:../tari-l1-wasm/pkg`.
 
-Production WASM asset `dist/assets/tari_l1_wasm_bg-C4Q9ae6D.wasm` SHA-256 `84fb80c38ad2a445d7a4bbadfe122cf9ab533c30fc48c7016268489d7ab605de` (matches the pin). Toolchain: Rust 1.100.0, wasm-pack 0.13.1, Node 26.14.0.
+Production WASM asset `dist/assets/tari_l1_wasm_bg-C4Q9ae6D.wasm` SHA-256 `84fb80c38ad2a445d7a4bbadfe122cf9ab533c30fc48c7016268489d7ab605de` (the asset the production build loads; package source `pkg/tari_l1_wasm_bg.wasm` SHA-256 `3b7e6fd97ca261438bf2fa2341322d0e90c4e2c1ddc54d442f75abf5db791311`). Toolchain: Rust 1.100.0, wasm-pack 0.13.1, Node 26.14.0.
 
 | Check | Result |
 | --- | --- |
-| `cargo test -p tari_l1_wasm --no-fail-fast` | Previously passed native transaction and round tests, including single-signer rejection and coordinator transcript reuse. |
-| `wasm-pack build --target bundler`, web bindings, `node smoke_test.mjs` | Previously passed. |
+| `cargo test -p tari_l1_wasm --no-fail-fast` | **62 passed, 0 failed.** Includes the new `validateFinal` round-trip (tampered fee rejected) and `request_hash` blake2b equivalence. |
+| `wasm-pack build --target bundler`, web bindings, `node smoke_test.mjs` | **All tests passed.** |
 | `cargo test -p tari_l1_wasm --features vault-localnet-test --test vault_localnet -- --ignored --nocapture` | Previously passed against stock v6.3.0 LocalNet: all three quorum pairs accepted, recipient recovered each mined output. |
-| `npm test` | **223 passed, 0 skipped.** Includes deposit (16) and funding (8) suites plus restore/lifecycle multitab cases. |
-| `npm run build`, `npm run verify` | Passed. Production WASM asset hash matches the pin. |
-| `npm run test:e2e:vault` | **12 passed** against an isolated stock LocalNet. **Browser golden path**: 3 independent signers + recipient, real localnet wallets, coinbase funding, 3-member enrollment by file exchange, finalized 2-of-3 policy, vault funding review + build. **Sweep through confirmation for all three quorum pairs** (`[0,1]`, `[0,2]`, `[1,2]`) with a fresh funded input each: coordinator propose → 2-member commit/reveal → proposal → **recipient recovery receipt** → gates → partials → explicit broadcast → **Confirmed** on chain → recipient wallet sees the mined output. **Malicious coordinator**: A's approval partials for payment A cannot authorize payment B (finalize rejected); tampered proposal terms and stale artifacts refused; gated actions disabled outside the LocalNet test configuration. |
+| `npm test` | **223 passed, 0 skipped.** |
+| `npm run build`, `npm run verify` | Passed. Production WASM asset hash recorded above. |
+| `npm run test:e2e:vault` | **12 passed** against an isolated stock LocalNet. **Browser golden path**: 3 independent signers + recipient, real localnet wallets, coinbase funding, 3-member enrollment by file exchange, finalized 2-of-3 policy, vault funding review + build. **Sweep through confirmation for all three quorum pairs** (`[0,1]`, `[0,2]`, `[1,2]`) with a fresh funded input each: coordinator propose → 2-member commit/reveal → proposal → **recipient recovery receipt** → gates → partials → explicit broadcast → **Confirmed** on chain → recipient wallet sees the mined output. **Malicious coordinator**: A's approval partials for payment A cannot authorize payment B (finalize rejected); tampered proposal terms and stale artifacts refused. |
 | `scripts/localnet-vault-e2e.sh` | Stands up stock node+miner and mines coinbase to a known wallet payment address. LocalNet HTTP wallet-query service on `:9003` is proxied same-origin at `/rpc/tari/localnet` (CSP-safe). |
 
 The reload regression run covered all three quorum pairs with fresh LocalNet deposits. Each coordinator reloaded before broadcast, validated the saved transaction through WASM, and observed confirmation after mining. Each recipient recovered the output. Five additional browser checks covered draft recovery, wallet lock handoff, separate addresses, vault visibility, and single-member drafts.
@@ -78,6 +78,7 @@ The reload regression run covered all three quorum pairs with fresh LocalNet dep
 - **§1 Fund from the connected Tari L1 wallet.** `TariWallet.prepareVaultFunding` / `buildVaultFunding` / `commitVaultFunding` / `broadcastVaultFunding` / `statusVaultFunding` reuse the ordinary send path. Production funding uses `WasmVaultFundingBuilder.build()`. `deposit.js` + `funding.js` seal the input mask and persist the encrypted deposit recovery record **before** any network.
 - **§2 Persist the vault inbox and transaction status.** `round.js` persists `ready` / `submitted` / `confirmed`; `restoreRound` + `reconcileSweepStatus` + `validateRestoredFinal`. Sweep panel appears for every member with a complete 3-of-3 enrollment. Backup restore copy explains what each record restores.
 - **§3 Browser proof complete.** All three quorum pairs sweep through confirmation with recipient recovery. Malicious-coordinator A/B transcript reuse is rejected in the browser. Public gate enabled after recording these results.
+- **WASM `validateFinal` (6.3.0-vault.2).** `WasmVaultAssembler.validateFinal(policyRecord, transactionJson, height)` validates a restored ready transaction against the policy and consensus rules before the UI offers Broadcast. Outruna's `validateRestoredFinal` calls it.
 
 ### Finish line — recorded
 
