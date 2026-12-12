@@ -11,7 +11,7 @@ export function localnetEnv () {
   const data = process.env.TARI_VAULT_LOCALNET_DATA
   const wallet = process.env.TARI_VAULT_LOCALNET_WALLET
   if (!port || !miner) return null
-  return { port, miner, minerDir, data, wallet, endpoint: `http://127.0.0.1:${port}` }
+  return { port, miner, minerDir, data, wallet, http: process.env.TARI_VAULT_LOCALNET_HTTP || 'http://127.0.0.1:9003', endpoint: `http://127.0.0.1:${port}` }
 }
 
 export function requireLocalnet () {
@@ -54,8 +54,8 @@ export function mineBlocks (count = 1, env = requireLocalnet()) {
 
 export async function nodeReady (env = requireLocalnet()) {
   try {
-    const res = await fetch(`${env.endpoint}/get_blocks`, { method: 'POST', body: '{}' })
-    return res.ok || res.status === 400 || res.status === 415
+    const res = await fetch(`${env.http}/get_tip_info`, { signal: AbortSignal.timeout(5000) })
+    return res.ok && (await res.json()).is_synced === true
   } catch {
     return false
   }

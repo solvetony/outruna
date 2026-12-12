@@ -1,48 +1,47 @@
 import { test, expect } from '@playwright/test'
-import { launchActors, openVaults, expectVaultsVisible } from './helpers/actors.js'
+import { launchActors, createDraft, expectVaultsVisible } from './helpers/actors.js'
 
-/**
- * Release proof §3.2 (recovery half) — reload, concurrent-tab recovery,
- * interrupted broadcast, restore from policy + member-key + deposit backups.
- */
 test.describe('vault recovery', () => {
-  test('reload keeps the vault shell and flags a fresh session for a live round', async ({ browser }) => {
+  test('reload restores the same vault draft', async ({ browser }) => {
     const actors = await launchActors(browser)
     try {
-      const page = actors.signers[0].page
-      await expectVaultsVisible(page)
-      await page.reload()
-      await expectVaultsVisible(page)
+      const signer = actors.signers[0]
+      const label = await createDraft(signer)
+      await signer.page.reload()
+      await expectVaultsVisible(signer.page)
+      await expect(signer.page.locator('.tari-vault-item')).toHaveText(label)
     } finally {
       await actors.close()
     }
   })
 
-  test('concurrent tabs stay isolated per signer context', async ({ browser }) => {
+  test('a second tab waits for wallet release and restores the same draft', async ({ browser }) => {
     const actors = await launchActors(browser)
     try {
-      const second = await actors.signers[0].context.newPage()
-      await second.addInitScript(() => { window.__VAULT_LOCALNET__ = true })
-      await second.goto('/?vaultLocalNet=1')
+      const signer = actors.signers[0]
+      const label = await createDraft(signer)
+      const second = await signer.context.newPage()
+      await second.goto(signer.page.url())
+      await expect(second.getByText(/Tari is open in another tab/i)).toBeVisible()
+      await signer.page.close()
+      await second.reload()
       await expectVaultsVisible(second)
-      await second.close()
+      await expect(second.locator('.tari-vault-item')).toHaveText(label)
+      const other = actors.signers[1].page
+      await expectVaultsVisible(other)
+      await expect(other.locator('.tari-vault-item')).toHaveCount(0)
     } finally {
       await actors.close()
     }
   })
 
-  test('recipient wallet is a separate storage realm', async ({ browser }) => {
+  test('recipient wallet has a separate address', async ({ browser }) => {
     const actors = await launchActors(browser)
     try {
-      const signerKey = await actors.signers[0].page.evaluate(() => {
-        try { return localStorage.length } catch { return -1 }
-      })
-      const recipientKey = await actors.recipient.page.evaluate(() => {
-        try { return localStorage.length } catch { return -1 }
-      })
-      expect(signerKey).toBeGreaterThanOrEqual(0)
-      expect(recipientKey).toBeGreaterThanOrEqual(0)
-      await expectVaultsVisible(actors.recipient.page)
+      const addresses = await Promise.all([...actors.signers, actors.recipient].map(actor =>
+        actor.page.evaluate(() => globalThis.__TARI_WALLET__.data.address)))
+      expect(addresses.every(Boolean)).toBe(true)
+      expect(new Set(addresses).size).toBe(4)
     } finally {
       await actors.close()
     }

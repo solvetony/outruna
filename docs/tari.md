@@ -2,7 +2,7 @@
 
 Tari is a separate wallet family. The six numeric EVM network IDs and Privy provider remain unchanged. `src/tari/` owns the WASM, recovery, storage, scanner and transaction boundary. `src/components/TariWallet.jsx` uses Outruna's existing sheets, navigation styles, QR generator, icons and localization. English Tari messages inherit into all seven supported language dictionaries pending translation review.
 
-Signing and watch-only scanning share the upstream `@chironbuilder/tari-l1-wasm` package. For vault work the pin is a local `file:` dependency on `../tari-l1-wasm/pkg` (version `6.3.0-vault.1`, WASM SHA-256 `525874151fda44fd946907ed66d6d5d38c9c50c5e8478b8bd9bbcc77c2d4d4f3`). Existing seed backups, private view keys and local wallet records remain compatible; no wallet reset or re-import is required.
+Signing and watch-only scanning share the upstream `@chironbuilder/tari-l1-wasm` package. For vault work the pin is a local `file:` dependency on `../tari-l1-wasm/pkg` (version `6.3.0-vault.1`, WASM SHA-256 `84fb80c38ad2a445d7a4bbadfe122cf9ab533c30fc48c7016268489d7ab605de`). Existing seed backups, private view keys and local wallet records remain compatible; no wallet reset or re-import is required.
 
 ## Recovery and local security
 
@@ -103,7 +103,7 @@ Physical Telegram/Android and iOS WebView checks, actual downloaded-file retenti
 ## Sources
 
 - [Tari query service](https://github.com/tari-project/tari/blob/development/base_layer/core/src/base_node/rpc/query_service.rs), protocol behavior only.
-- Tari WASM `file:../tari-l1-wasm/pkg` (`6.3.0-vault.1`, SHA-256 `525874151fda44fd946907ed66d6d5d38c9c50c5e8478b8bd9bbcc77c2d4d4f3`), BSD-3-Clause package for signing, watch-only recovery and vault rounds.
+- Tari WASM `file:../tari-l1-wasm/pkg` (`6.3.0-vault.1`, SHA-256 `84fb80c38ad2a445d7a4bbadfe122cf9ab533c30fc48c7016268489d7ab605de`), BSD-3-Clause package for signing, watch-only recovery and vault rounds.
 - [Ootle SDK](https://www.npmjs.com/package/@chironbuilder/ootle-sdk), MIT Ootle (L2) account core: derivation, balances, transfers and burn claims.
 - [tari-cipherseed](https://www.npmjs.com/package/tari-cipherseed), BSD-3-Clause CipherSeed deciphering for the shared L1/L2 seed.
 - [noble-hashes](https://github.com/paulmillr/noble-hashes), browser-compatible scrypt.

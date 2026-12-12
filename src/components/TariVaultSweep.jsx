@@ -2,8 +2,9 @@ import { useEffect, useRef, useState } from 'preact/hooks'
 import { useI18n } from '../i18n/index.jsx'
 import { Download, Upload, Radio, Check, FileJson } from 'lucide-preact'
 import { downloadJson, FILE_KINDS, fileNameFor, parseEnvelope, readFileText } from '../tari/multisig/files.js'
-import { DEPOSIT_STATUS, spendableDeposits } from '../tari/multisig/deposit.js'
-import { restoreRound, markBroadcast, markConfirmed } from '../tari/multisig/round.js'
+import { tip } from '../tari/rpc.js'
+import { spendableDeposits } from '../tari/multisig/deposit.js'
+import { restoreRound, markReadyToBroadcast, markBroadcast, markConfirmed } from '../tari/multisig/round.js'
 import {
   SweepCoordinator,
   SweepSigner,
@@ -65,13 +66,16 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
     const state = restoreRound(vault)
     setRestored(state)
     if (state.status === 'ready' && state.finalizedTxJson) {
-      try {
-        validateRestoredFinal(state.finalizedTxJson)
+      if (coordinatorRef.current?.finalTxJson === state.finalizedTxJson) return
+      let cancelled = false
+      validateRestoredFinal(state.finalizedTxJson, vault.policy).then(() => {
+        if (cancelled) return
         setPhase('ready')
         setBroadcastState('ready')
-      } catch {
-        setNotice(t('tari.multisig.session.stale'))
-      }
+      }).catch((error) => {
+        if (!cancelled) setError(String(error?.message || error))
+      })
+      return () => { cancelled = true }
     } else if (state.status === 'submitted') {
       setPhase('submitted')
       setBroadcastState('submitted')
@@ -94,7 +98,7 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
         if (result.status === 'confirmed') {
           setBroadcastState('confirmed')
           setPhase('confirmed')
-          onStatus?.('confirmed')
+          await onStatus(result.vault)
         } else if (result.location) {
           setBroadcastState('submitted')
         }
@@ -156,7 +160,7 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
         amountMicro: form.amountMicro,
         feeMicro: form.feeMicro,
         inputMaskHex: input.inputMaskHex,
-        height: 10
+        height: (await tip()).height
       })
       try { await coordinator.init() } catch (error) {
         coordinator.assembler?.free?.()
@@ -261,7 +265,12 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
       downloadJson(fileNameFor(bundle.kind, bundle.attemptHex), bundle)
       setNotice(null)
       setPhase(accept[2])
-      if (accept[2] === 'ready') onStatus?.('ready')
+      if (accept[2] === 'ready') {
+        const ready = markReadyToBroadcast(vault, coordinator.finalTxJson, coordinator.sessionIdHex)
+        const { recipient, amountMicro, feeMicro, quorum } = coordinator.terms
+        Object.assign(ready.inbox.round, { recipient, amountMicro, feeMicro, quorum })
+        await onStatus(ready)
+      }
     } catch (e) {
       fail(e)
     } finally {
@@ -327,17 +336,18 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
       const restoredTx = restored?.finalizedTxJson
       const finalTx = coordinator?.finalTxJson || restoredTx
       if (!finalTx) throw new Error('tari.multisig.sweep.notReady')
-      if (restoredTx && !coordinator) validateRestoredFinal(restoredTx)
+      if (restoredTx && !coordinator && broadcastState === 'ready') await validateRestoredFinal(restoredTx, vault.policy)
       if (!gatesEnabled) throw new Error(t('tari.vault.vaultFundingDisabled'))
       if (!broadcastState || broadcastState === 'ready') {
-        await broadcastSweep(finalTx)
+        const { kernel } = await broadcastSweep(finalTx)
         setBroadcastState('submitted')
-        onStatus?.('submitted')
+        await onStatus(markBroadcast(vault, vault.inbox.round.sessionIdHex, kernel))
         push('broadcast submitted')
+        return
       }
       const status = await confirmSweep(finalTx)
       setBroadcastState(status.status)
-      onStatus?.(status.status)
+      if (status.status === 'confirmed') await onStatus(markConfirmed(vault, status.height))
       push(`status ${status.status}`)
     } catch (e) {
       fail(e)
@@ -346,7 +356,15 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
     }
   }
 
-  function resetRound () {
+  async function resetRound () {
+    if (vault.inbox.round) {
+      try {
+        await onStatus({ ...vault, status: 'open', inbox: { ...vault.inbox, action: 'propose', round: null } })
+      } catch (error) {
+        fail(error)
+        return
+      }
+    }
     coordinatorRef.current?.assembler?.free?.()
     signerRef.current?.signer.free?.()
     coordinatorRef.current = null
@@ -383,7 +401,7 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
         <button type='button' className={`wallet-segment-tab ${role === 'signer' ? 'active' : ''}`} disabled={busy || phase !== 'idle'} onClick={() => setRole('signer')}>
           {t('tari.vault.action.reviewSign')}
         </button>
-        {phase !== 'idle' && <button type='button' className='wallet-segment-tab' disabled={busy} onClick={resetRound}>
+        {phase !== 'idle' && broadcastState !== 'submitted' && <button type='button' className='wallet-segment-tab' disabled={busy} onClick={resetRound}>
           {t('common.cancel')}
         </button>}
       </section>
@@ -469,12 +487,12 @@ export function TariVaultSweep ({ vault, unlockMember, network = 'mainnet', gate
       </section>
 
       <section className='tari-vault-toolbar'>
-        <button type='button' className='wallet-button' disabled={!gatesEnabled || (!coordinatorRef.current?.readyToBroadcast() && broadcastState !== 'ready') || busy || broadcastState === 'confirmed'} onClick={doBroadcast}>
-          <Radio size={16} /> {t(broadcastState ? 'tari.vault.submitted' : 'tari.vault.broadcast')}
+        <button type='button' className='wallet-button' disabled={!gatesEnabled || (phase !== 'ready' && broadcastState !== 'submitted') || busy || broadcastState === 'confirmed'} onClick={doBroadcast}>
+          <Radio size={16} /> {t(broadcastState === 'submitted' ? 'common.refresh' : 'tari.vault.broadcast')}
         </button>
         {broadcastState === 'submitted' && <span>{t('tari.vault.submitted')}</span>}
         {broadcastState === 'confirmed' && <span><Check size={16} /> {t('tari.vault.confirmed')}</span>}
-        {(phase === 'ready' || broadcastState === 'ready') && <span>{t('tari.vault.readyToBroadcast')}</span>}
+        {phase === 'ready' && (!broadcastState || broadcastState === 'ready') && <span>{t('tari.vault.readyToBroadcast')}</span>}
       </section>
       <p className='tari-vault-hint'>{t('tari.vault.broadcastNotice')}</p>
     </div>

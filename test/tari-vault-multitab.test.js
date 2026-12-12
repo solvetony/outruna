@@ -247,8 +247,6 @@ test('broadcast lifecycle persists kernel and only Confirmed after chain proof',
 
 test('validateRestoredFinal rejects a malformed ready transaction', async () => {
   const { validateRestoredFinal } = await import('../src/tari/multisig/sweepFlow.js')
-  const ok = validateRestoredFinal('{"body":{"outputs":[{}],"kernels":[{"excess_sig":{"public_nonce":"ee","signature":"ff"}}]}}')
-  assert.equal(ok.valid, true)
-  assert.throws(() => validateRestoredFinal('{"body":{"outputs":[]}}'), /invalidTx/)
-  assert.throws(() => validateRestoredFinal('null'), /transaction|invalid/)
+  await assert.rejects(validateRestoredFinal('{"body":{"outputs":[{}],"kernels":[{}]}}'), /invalidTx/)
+  await assert.rejects(validateRestoredFinal('null'), /transaction|invalid/)
 })

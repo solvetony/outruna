@@ -211,14 +211,14 @@ test.describe('vault sweep through confirmation', () => {
       const toolbar = sweep.locator('.tari-vault-toolbar').last()
       const broadcast = toolbar.getByRole('button', { name: /^(broadcast|submitted)$/i })
       await expect(broadcast).toBeEnabled()
+      await coordinator.page.reload()
+      await coordinator.page.waitForFunction(() => globalThis.__TARI_WALLET__?.wallet)
+      await openVaults(coordinator)
+      await expect(broadcast).toBeEnabled({ timeout: 15000 })
       await broadcast.click()
       await expect(toolbar.locator('span').filter({ hasText: /^Submitted$/ })).toBeVisible()
       await mineBlocks(3, env)
-      // Each click re-runs kernel reconcile; poll until the chain shows Mined.
-      await expect(async () => {
-        if (await broadcast.isEnabled()) await broadcast.click().catch(() => {})
-        await expect(toolbar.getByText('Confirmed', { exact: true })).toBeVisible({ timeout: 4000 })
-      }).toPass({ timeout: 90000 })
+      await expect(toolbar.getByText('Confirmed', { exact: true })).toBeVisible({ timeout: 90000 })
 
       await expect.poll(() => recipient.page.evaluate(async (commitmentHex) => {
         const wallet = globalThis.__TARI_WALLET__

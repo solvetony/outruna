@@ -6193,6 +6193,7 @@ button:disabled {
   border-radius: 12px;
 }
 
+.hero-wallet-actions:has(> .hero-wallet-action:nth-child(4):last-child) { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .hero-wallet-actions {
   display: grid;
   gap: 8px;
@@ -6396,3 +6397,24 @@ a.peer-auth-link {
 a.peer-auth-link {
   cursor: pointer;
 }
+
+.tari-vault-sheet { font-size: 14px; line-height: 1.45; overflow-wrap: anywhere; }
+.tari-vault-sheet :is(h3, p, dl, dd) { margin: 0; }
+.tari-vault-sheet :is(h3, .tari-vault-item) { display: flex; gap: 8px; align-items: center; }
+.tari-vault-sheet :is(.tari-vault-list, .tari-vault-detail, .tari-vault-layout, .tari-vault-facts) { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
+.tari-vault-sheet .tari-vault-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.tari-vault-sheet .tari-vault-toolbar > :is(.form-field, span) { flex-basis: 100%; }
+.tari-vault-sheet .wallet-button { height: auto; min-height: 48px; padding: 10px; line-height: 1.3; flex: 1 1 140px; min-width: 0; white-space: normal; text-align: center; cursor: pointer; }
+.tari-vault-sheet .wallet-button svg { flex-shrink: 0; }
+.tari-vault-sheet .wallet-button:disabled { cursor: default; }
+.tari-vault-sheet :is(.tari-vault-item, .tari-vault-facts, details, select) { padding: 12px; background: var(--card-soft); border: 1px solid var(--line); border-radius: 12px; color: var(--text); }
+.tari-vault-item { justify-content: space-between; flex-wrap: wrap; }
+.tari-vault-item.active { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); }
+.tari-vault-sheet :is(dt, .tari-vault-hint, .tari-sweep-log) { color: var(--muted); font-size: 13px; }
+.tari-vault-sheet :is(summary, dd) { font-weight: 600; }
+.tari-vault-sheet summary { cursor: pointer; }
+.tari-vault-error { color: var(--danger); }
+.tari-vault-notice { color: var(--accent); }
+.tari-vault-sheet .tari-stack { padding-bottom: 0; }
+.tari-vault-sheet select { width: 100%; font-size: 16px; }
+.tari-sweep-log:empty { display: none; }

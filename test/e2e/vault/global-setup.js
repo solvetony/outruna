@@ -19,9 +19,9 @@ export default async function globalSetup () {
   }
   const ready = await nodeReady(env)
   if (!ready) {
-    console.log('[vault-e2e] LocalNet node not answering — specs that need a chain will skip')
+    console.log('[vault-e2e] LocalNet wallet API unavailable or still syncing')
     return
   }
-  console.log(`[vault-e2e] LocalNet ready at ${env.endpoint}`)
+  console.log(`[vault-e2e] LocalNet ready at ${env.http}`)
   process.env.VAULT_E2E_LOCALNET = '1'
 }

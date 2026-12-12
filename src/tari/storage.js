@@ -1,5 +1,5 @@
 import { utf8 } from './encoding.js'
-import { restoreWallet, restoreViewWallet, walletAddress } from './wallet.js'
+import { restoreWallet, restoreViewWallet, walletAddress, walletNetwork } from './wallet.js'
 
 const open = () => new Promise((resolve, reject) => {
   let request
@@ -71,7 +71,7 @@ async function updateRecord (userId, expectedRevision, value) {
 export async function saveWallet (userId, wallet, metadata, expectedRevision) {
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const address = walletAddress(wallet)
-  const plaintext = utf8(JSON.stringify({ ...metadata, address, network: 'mainnet', backupHex: wallet.getBackupHex() }))
+  const plaintext = utf8(JSON.stringify({ ...metadata, address, network: walletNetwork(), backupHex: wallet.getBackupHex() }))
   let ciphertext, key
   try {
     key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
@@ -87,7 +87,7 @@ export async function saveWatchWallet (userId, wallet, metadata, sealedSpend, ex
   if (!sealedSpend) throw new Error('tari.storageError')
   const iv = crypto.getRandomValues(new Uint8Array(12))
   const address = walletAddress(wallet)
-  const plaintext = utf8(JSON.stringify({ ...metadata, address, network: 'mainnet', viewKeyHex: wallet.exportPrivateViewKeyHex() }))
+  const plaintext = utf8(JSON.stringify({ ...metadata, address, network: walletNetwork(), viewKeyHex: wallet.exportPrivateViewKeyHex() }))
   let ciphertext, key
   try {
     key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt'])
@@ -110,7 +110,7 @@ export async function loadWallet (userId) {
     wallet = stored.version === 1 ? await restoreWallet(metadata.backupHex) : await restoreViewWallet(metadata.viewKeyHex, stored.address)
     delete metadata.backupHex
     delete metadata.viewKeyHex
-    if (metadata.network !== 'mainnet' || walletAddress(wallet) !== stored.address || metadata.address !== stored.address) throw new Error()
+    if (metadata.network !== walletNetwork() || walletAddress(wallet) !== stored.address || metadata.address !== stored.address) throw new Error()
     return { wallet, metadata, revision: revisionOf(stored), legacy: stored.version === 1, sealedSpend: stored.sealedSpend }
   } catch {
     wallet?.free()

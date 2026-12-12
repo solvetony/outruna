@@ -22,23 +22,6 @@ import { TariVaultFunding } from './TariVaultFunding.jsx'
 
 const GATES_ENABLED = true
 
-/**
- * Public gate stays closed until the release audit records passing results.
- * The isolated LocalNet e2e exercises gated actions through an explicit test
- * configuration (`?vaultLocalNet=1` or `window.__VAULT_LOCALNET__`), never by
- * mutating GATES_ENABLED before the audit checkpoint.
- */
-function vaultActionsEnabled () {
-  if (GATES_ENABLED) return true
-  try {
-    if (globalThis.window?.__VAULT_LOCALNET__ === true) return true
-    const params = new URLSearchParams(globalThis.location?.search || '')
-    return params.get('vaultLocalNet') === '1'
-  } catch {
-    return false
-  }
-}
-
 export function TariVaultSheet ({ userId, wallet, network = 'mainnet', onClose }) {
   const { t } = useI18n()
   const memberKeys = useRef(new Map())
@@ -51,17 +34,18 @@ export function TariVaultSheet ({ userId, wallet, network = 'mainnet', onClose }
 
   useEffect(() => {
     let cancelled = false
-    loadVaults(userId).then((list) => {
+    loadVaults(userId).then((records) => {
+      const list = records.filter((entry) => entry.vault?.policy?.network === network)
       if (!cancelled) {
         memberKeys.current = new Map(list.filter((entry) => entry.vault).map((entry) => [entry.vault.id, entry.sealedMemberKey || entry.sealedMemberSecretHex]))
-        setVaults(list.map((entry) => entry.vault).filter(Boolean))
+        setVaults(list.map((entry) => entry.vault))
         if (list[0]?.vault) setSelectedId(list[0].vault.id)
       }
     }).catch(() => {
       if (!cancelled) setError(t('tari.storageUnavailable'))
     })
     return () => { cancelled = true }
-  }, [userId])
+  }, [userId, network])
 
   const selected = useMemo(() => vaults.find((v) => v.id === selectedId) || vaults[0] || null, [vaults, selectedId])
   const summary = selected ? roundSummary(selected, t) : null
@@ -305,12 +289,12 @@ export function TariVaultSheet ({ userId, wallet, network = 'mainnet', onClose }
 
   return (
     <div className='tari-vault-sheet tari-stack'>
-      <section className='tari-vault-gate'>
-        <ShieldCheck size={18} aria-hidden='true' />
-        <p>{t(vaultActionsEnabled() ? 'tari.vault.vaultReleased' : 'tari.vault.vaultFundingDisabled')}</p>
-      </section>
-
+      {!GATES_ENABLED && <p>{t('tari.vault.vaultFundingDisabled')}</p>}
       <div className='tari-vault-toolbar'>
+        <label className='form-field'>
+          <span>{t('tari.unlockPassword')}</span>
+          <input type='password' autoComplete='current-password' value={recipientPassword} onInput={(event) => setRecipientPassword(event.currentTarget.value)} />
+        </label>
         <button type='button' className='wallet-button wallet-button--secondary' disabled={busy || !recipientPassword} onClick={createVault}>
           <Users size={16} /> {t('tari.vault.createVault')}
         </button>
@@ -318,16 +302,14 @@ export function TariVaultSheet ({ userId, wallet, network = 'mainnet', onClose }
           <Upload size={16} /> {t('tari.vault.joinVault')}
           <input type='file' accept='.json,application/json,application/vnd.outruna.tari-vault+json' hidden onChange={importPolicyFile} />
         </label>
-        <button type='button' className='wallet-button wallet-button--secondary' disabled={!selected || selected.enrollment?.members.length !== 3 || !recipientPassword || busy} onClick={finalizeEnrollment}>
+        {selected && <>
+        <button type='button' className='wallet-button wallet-button--secondary' disabled={selected.enrollment?.members.length !== 3 || !recipientPassword || busy} onClick={finalizeEnrollment}>
           {t('tari.vault.exportPolicy')}
         </button>
         <button type='button' className='wallet-button wallet-button--secondary' disabled={!selected} onClick={exportPolicy}>
           <Download size={16} /> {t('tari.vault.action.invite')}
         </button>
-        <label className='form-field'>
-          <span>{t('tari.unlockPassword')}</span>
-          <input type='password' autoComplete='current-password' value={recipientPassword} onInput={(event) => setRecipientPassword(event.currentTarget.value)} />
-        </label>
+        </>}
         <label className='wallet-button wallet-button--secondary' title={t('tari.vault.recoveryCheckNotice')}>
           <ShieldCheck size={16} /> {t('tari.vault.recoveryCheck')}
           <input type='file' accept='.json,application/json,application/vnd.outruna.tari-vault+json' hidden onChange={runRecoveryCheck} />
@@ -341,10 +323,10 @@ export function TariVaultSheet ({ userId, wallet, network = 'mainnet', onClose }
       {error && <p className='tari-vault-error' role='alert'>{error}</p>}
       {notice && <p className='tari-vault-notice' role='status'>{notice}</p>}
 
-      <div className='tari-vault-layout'>
+      {selected && <div className='tari-vault-layout'>
         <aside className='tari-vault-list'>
           <h3><Inbox size={16} /> {t('tari.vault.vaults')}</h3>
-          {vaults.length === 0 && <p>{t('tari.emptyHistory')}</p>}
+
           {vaults.map((vault) => (
             <button
               key={vault.id}
@@ -352,14 +334,14 @@ export function TariVaultSheet ({ userId, wallet, network = 'mainnet', onClose }
               className={`tari-vault-item ${vault.id === selected?.id ? 'active' : ''}`}
               onClick={() => setSelectedId(vault.id)}
             >
-              <strong>{t('tari.vault.vault')}</strong>
+              <strong>{t('tari.vault.vault')} · {vault.localPublicKeyHex.slice(0, 8)}</strong>
               <span>{vault.policy?.network} · {vault.policy?.threshold || 2}-of-3</span>
             </button>
           ))}
         </aside>
 
         <section className='tari-vault-detail'>
-          {!selected && <p>{t('tari.vault.createVault')}</p>}
+
           {selected && summary && (
             <>
               <h3>{t('tari.vault.nextAction')}: <strong>{summary.actionLabel}</strong></h3>
@@ -380,39 +362,32 @@ export function TariVaultSheet ({ userId, wallet, network = 'mainnet', onClose }
                 {summary.destination && <div><dt>{t('tari.vault.reviewDestination')}</dt><dd>{summary.destination}</dd></div>}
                 {summary.amountMicro != null && <div><dt>{t('tari.vault.reviewAmount')}</dt><dd>{summary.amountMicro}</dd></div>}
                 {summary.feeMicro != null && <div><dt>{t('tari.vault.reviewFee')}</dt><dd>{summary.feeMicro}</dd></div>}
-                <div><dt>{t('tari.vault.whoNeedsToAct')}</dt><dd>
-                  {summary.pendingFrom?.length
-                    ? summary.pendingFrom.join(', ')
-                    : (summary.action === 'reviewSign' || summary.action === 'importResponse'
-                        ? t('tari.vault.action.reviewSign')
-                        : t('tari.vault.action.done'))}
-                </dd></div>
+                {summary.pendingFrom?.length > 0 && <div><dt>{t('tari.vault.whoNeedsToAct')}</dt><dd>{summary.pendingFrom.join(', ')}</dd></div>}
               </dl>
               <p className='tari-vault-hint'>{t('tari.vault.commitmentsAreNotSignatures')}</p>
               <p className='tari-vault-hint'>{t('tari.vault.editTermsNotice')}</p>
-              {summary.pendingFrom?.length > 0 && (
-                <p><strong>{t('tari.vault.whoNeedsToAct')}:</strong> {summary.pendingFrom.join(', ')}</p>
-              )}
-              <h4>{t('tari.vault.backupPolicy')} / {t('tari.vault.backupMemberKey')} / {t('tari.vault.backupDeposit')}</h4>
+              <details><summary>{t('tari.vault.backupRestores')}</summary>
               <ul>
                 {describeBackupRequirements(t).map((item) => <li key={item}>{item}</li>)}
               </ul>
-              <p className='tari-vault-hint'>{t('tari.vault.backupRestores')}</p>
+
               <ul>
                 <li>{t('tari.vault.backupPolicyRestores')}</li>
                 <li>{t('tari.vault.backupMemberRestores')}</li>
                 <li>{t('tari.vault.backupDepositRestores')}</li>
               </ul>
               <p className='tari-vault-hint'>{t('tari.vault.recoveryProves')}</p>
+              </details>
               <TariVaultFunding
                 userId={userId}
                 wallet={wallet}
                 vault={selected}
-                gatesEnabled={vaultActionsEnabled()}
+                gatesEnabled={GATES_ENABLED}
                 onStatus={(status) => setNotice(status)}
                 onVaultChange={() => {
-                  loadVaults(userId).then((list) => {
-                    setVaults(list.map((entry) => entry.vault).filter(Boolean))
+                  loadVaults(userId).then((records) => {
+                    const list = records.filter((entry) => entry.vault?.policy?.network === network)
+                    setVaults(list.map((entry) => entry.vault))
                   }).catch(() => {})
                 }}
               />
@@ -434,25 +409,26 @@ export function TariVaultSheet ({ userId, wallet, network = 'mainnet', onClose }
                   unlockMember={() => unlockMember(selected)}
                   vault={vaultForSweep}
                   network={network}
-                  gatesEnabled={vaultActionsEnabled()}
-                  onStatus={(status) => {
-                    setNotice(status)
-                    if (status === 'ready' || status === 'submitted' || status === 'confirmed') {
-                      setVaults((prev) => prev.map((v) => (v.id === selected.id ? { ...v, status } : v)))
-                    }
+                  gatesEnabled={GATES_ENABLED}
+                  onStatus={async (next) => {
+                    const entry = (await loadVaults(userId)).find((item) => item.vault.id === selected.id)
+                    if (!entry?.sealedMemberKey) throw new Error('tari.storageError')
+                    const updated = { ...entry.vault, status: next.status, inbox: next.inbox }
+                    await saveVault(userId, updated, entry.sealedMemberKey)
+                    setVaults((prev) => prev.map((vault) => vault.id === updated.id ? updated : vault))
                   }}
                 />
               })()}
             </>
           )}
         </section>
-      </div>
+      </div>}
     </div>
   )
 }
 
 export function vaultGatesEnabled () {
-  return vaultActionsEnabled()
+  return GATES_ENABLED
 }
 
 export { markReadyToBroadcast, markBroadcast, markConfirmed, ACTIONS } from '../tari/multisig/round.js'

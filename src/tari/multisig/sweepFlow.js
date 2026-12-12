@@ -5,6 +5,7 @@
 import { envelope, FILE_KINDS, parseEnvelope } from './files.js'
 import { markConfirmed, requireFreshSession, stableTerms } from './round.js'
 import {
+  requireVaultWasm,
   approve as approveImpl,
   assemblerSession as assemblerSessionImpl,
   beginRound as beginRoundImpl,
@@ -410,15 +411,13 @@ export async function reconcileSweepStatus (vault, { signal } = {}) {
  * Validate a restored ready transaction before the UI offers Broadcast.
  * Throws if the transaction is no longer internally consistent.
  */
-export function validateRestoredFinal (finalTxJson) {
+export async function validateRestoredFinal (finalTxJson, policy) {
   const tx = parseJson(finalTxJson, 'transaction')
-  if (!tx?.body?.outputs?.length || !tx?.body?.kernels?.length) {
-    throw new Error('tari.multisig.sweep.invalidTx')
-  }
-  if (tx.body.outputs.length !== 1 && tx.body.outputs.length !== 2) {
-    throw new Error('tari.multisig.sweep.invalidTx')
-  }
-  return { valid: true, kernel: kernelIdentity(finalTxJson), outputCount: tx.body.outputs.length }
+  if (tx?.body?.inputs?.length !== 1 || tx.body.outputs?.length !== 1 || tx.body.kernels?.length !== 1 ||
+      !kernelIdentity(finalTxJson)) throw new Error('tari.multisig.sweep.invalidTx')
+  const { WasmVaultAssembler } = await requireVaultWasm()
+  const { height } = await tip()
+  WasmVaultAssembler.validateFinal(JSON.stringify(policy), finalTxJson, BigInt(height))
 }
 
 export function sweepTermsFingerprint (terms) {
